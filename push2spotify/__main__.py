@@ -1,4 +1,4 @@
-"""push2spotify command line.
+﻿"""push2spotify command line.
 
   python -m push2spotify setup <client_id>   save the Spotify app's Client ID and log in
   python -m push2spotify login               log in again
@@ -93,6 +93,7 @@ def cmd_run(args):
     paused = False           # User button: hands the Push back until Spotify restarts
     live_seen = False        # to show "Spotify mode is back" after Live closes
     next_try = 0.0
+    next_check = 0.0         # next time we look for the Push MIDI port while we own it
     leaving = None           # (deadline, reason) while showing a goodbye message
 
     def release():
@@ -103,66 +104,91 @@ def cmd_run(args):
             push = None
         log.info("Released the Push")
 
+    def tick():
+        nonlocal push, paused, live_seen, next_try, next_check, leaving
+        live, spot = watch.live, watch.spotify or args.demo
+        if live:
+            live_seen = True
+        if not spot:
+            paused = False
+        want = spot and not live and not paused
+        now = time.time()
+
+        if push and leaving:
+            if now >= leaving[0] or (live and leaving[1] != "live"):
+                leaving = None
+                release()
+            else:
+                app.step()
+        elif push and not want:
+            if live:
+                app.message = ("Ableton Live has the Push", "Spotify mode is paused. It comes back on its own when Live closes.", (255, 255, 255))
+                leaving = (now + 0.6, "live")
+            elif paused:
+                app.message = ("Spotify mode paused", "Restart Spotify to bring it back. Ableton Live can take the Push now.", (140, 140, 140))
+                leaving = (now + 2.0, "paused")
+            else:
+                app.message = ("Push is idle", "Spotify mode starts when Spotify opens. Ableton Live takes over whenever it opens.", (140, 140, 140))
+                leaving = (now + 2.5, "idle")
+            app.step()
+        elif push:
+            if app.request_release:
+                paused = True
+                app.request_release = False
+                return 0
+            if push.broken or (now >= next_check and not Push2Device.available()):
+                log.info("Push switched off or unplugged")
+                try:
+                    app.detach()
+                    push.close(blank=False)
+                except Exception:  # noqa: BLE001
+                    log.exception("close after disconnect")
+                push = None
+                next_try = now + 3.0
+                return 0
+            if now >= next_check:
+                next_check = now + 1.0
+            if app.message and now >= getattr(app, "_msg_until", 0):
+                app.message = None
+            app.step()
+        elif want and now >= next_try and Push2Device.available():
+            try:
+                dev = Push2Device()
+                dev.open()
+                push = dev
+                app.attach(push)
+                log.info("Took the Push")
+                if live_seen:
+                    app.message = ("Spotify mode is back", "Live closed and Spotify is still running, so the Push switched back.", (43, 217, 138))
+                    app._msg_until = now + 2.0
+                    live_seen = False
+                else:
+                    app.message = None
+            except Exception as e:  # noqa: BLE001
+                log.warning("Could not take the Push yet: %s", e)
+                try:
+                    dev.close(blank=False)
+                except Exception:  # noqa: BLE001
+                    pass
+                next_try = now + 2.0
+        return 0.02 if push else 0.2
+
     try:
         while True:
-            live, spot = watch.live, watch.spotify or args.demo
-            if live:
-                live_seen = True
-            if not spot:
-                paused = False
-            want = spot and not live and not paused
-            now = time.time()
-
-            if push and leaving:
-                if now >= leaving[0] or (live and leaving[1] != "live"):
-                    leaving = None
-                    release()
-                else:
-                    app.step()
-            elif push and not want:
-                if live:
-                    app.message = ("Ableton Live has the Push", "Spotify mode is paused. It comes back on its own when Live closes.", (255, 255, 255))
-                    leaving = (now + 0.6, "live")
-                elif paused:
-                    app.message = ("Spotify mode paused", "Restart Spotify to bring it back. Ableton Live can take the Push now.", (140, 140, 140))
-                    leaving = (now + 2.0, "paused")
-                else:
-                    app.message = ("Push is idle", "Spotify mode starts when Spotify opens. Ableton Live takes over whenever it opens.", (140, 140, 140))
-                    leaving = (now + 2.5, "idle")
-                app.step()
-            elif push:
-                if app.request_release:
-                    paused = True
-                    app.request_release = False
-                    continue
-                if not Push2Device.available():
-                    log.info("Push unplugged")
-                    release()
-                    continue
-                if app.message and now >= getattr(app, "_msg_until", 0):
-                    app.message = None
-                app.step()
-            elif want and now >= next_try and Push2Device.available():
+            try:
+                time.sleep(tick())
+            except Exception:  # noqa: BLE001  never let the helper die
+                log.exception("main loop error")
                 try:
-                    dev = Push2Device()
-                    dev.open()
-                    push = dev
-                    app.attach(push)
-                    log.info("Took the Push")
-                    if live_seen:
-                        app.message = ("Spotify mode is back", "Live closed and Spotify is still running, so the Push switched back.", (43, 217, 138))
-                        app._msg_until = now + 2.0
-                        live_seen = False
-                    else:
-                        app.message = None
-                except Exception as e:  # noqa: BLE001
-                    log.warning("Could not take the Push yet: %s", e)
-                    try:
-                        dev.close(blank=False)
-                    except Exception:  # noqa: BLE001
-                        pass
-                    next_try = now + 2.0
-            time.sleep(0.02 if push else 0.2)
+                    app.detach()
+                    if push:
+                        push.close(blank=False)
+                except Exception:  # noqa: BLE001
+                    pass
+                push = None
+                leaving = None
+                next_try = time.time() + 3.0
+                time.sleep(1.0)
     except KeyboardInterrupt:
         pass
     finally:

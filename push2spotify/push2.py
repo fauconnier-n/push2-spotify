@@ -63,8 +63,9 @@ PAL_FIXED = {
 }
 WHITE_LEVEL = {"off": 0, "dim": 16, "on": 127}  # white-only LEDs: brightness
 
-# One frame XOR mask from the spec
-_XOR = np.tile(np.array([0xE7F3, 0xE7FF], dtype=np.uint16), (W + 64) * H // 2)
+# Frame XOR mask from the spec: bytes E7 F3 E7 FF repeated. Pixels are sent little-endian,
+# so as uint16 values the mask is 0xF3E7, 0xFFE7.
+_XOR = np.tile(np.array([0xF3E7, 0xFFE7], dtype=np.uint16), (W + 64) * H // 2)
 _FRAME_HEADER = bytes([0xFF, 0xCC, 0xAA, 0x88] + [0] * 12)
 
 
@@ -115,11 +116,20 @@ class Push2Device:
         self._pad_rgb_cache: dict = {}
         self._out_lock = threading.Lock()
         self.display_ok = False
+        self._fails = 0
 
     # ---------- open / close ----------
     @staticmethod
     def available() -> bool:
-        return any(n.startswith("Ableton Push 2") for n in mido.get_input_names())
+        try:  # enumeration can fail while Windows is adding/removing the device
+            return any(n.startswith("Ableton Push 2") for n in mido.get_input_names())
+        except Exception:  # noqa: BLE001
+            return False
+
+    @property
+    def broken(self) -> bool:
+        """True after the display or MIDI stopped working (Push switched off or unplugged)."""
+        return self._fails >= 3
 
     def open(self):
         in_name = next(n for n in mido.get_input_names() if n.startswith("Ableton Push 2"))
@@ -206,8 +216,12 @@ class Push2Device:
     # ---------- MIDI out ----------
     def send(self, msg):
         with self._out_lock:
-            if self.out:
-                self.out.send(msg)
+            if self.out and not self.broken:
+                try:
+                    self.out.send(msg)
+                except Exception as e:  # noqa: BLE001
+                    self._fails += 1
+                    log.warning("MIDI send failed: %s", e)
 
     def sysex(self, data):
         self.send(mido.Message("sysex", data=SYSEX_HEAD + list(data)))
@@ -296,7 +310,9 @@ class Push2Device:
                 try:
                     self.ep.write(_FRAME_HEADER, 1000)
                     self.ep.write(f, 1000)
-                except usb.core.USBError as e:
+                    self._fails = 0
+                except Exception as e:  # noqa: BLE001
+                    self._fails += 1
                     log.warning("display write failed: %s", e)
-                    time.sleep(0.5)
+                    time.sleep(0.3)
             time.sleep(1 / 30)
