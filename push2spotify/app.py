@@ -424,8 +424,13 @@ class App:
 
     def page_title(self):
         """Shown in the 8th slot under the screen for pages that are not tabs."""
+        if self.screen == "nowplaying" and self.np_browse:
+            return self.np_browse["name"]  # album opened in the side panel with Go to album
         return {"artist": (self.artist or {}).get("name", "Artist"), "list": self.list_title,
                 "addto": "Add to playlist", "setup": "Setup"}.get(self.screen, "")
+
+    def can_back(self):
+        return bool(self.history) or (self.screen == "nowplaying" and self.np_browse is not None)
 
     def _snapshot(self):
         s = self.screen
@@ -524,7 +529,7 @@ class App:
             self.go("nowplaying" if self.screen == "setup" else "setup")
         elif name == "user":
             self.request_release = True
-        elif name == "undo" and self.screen == "nowplaying" and self.np_browse:
+        elif name in ("undo", "low7") and self.screen == "nowplaying" and self.np_browse:
             self.np_browse, self.np_off = None, None
         elif name == "undo" or (name == "low7" and self.history):
             self.back()
@@ -1023,7 +1028,7 @@ class App:
         white("octdown", False, lib and self.pad_row < rows - 6)
         white("pagel", False, lib and self.pad_row > 0)
         white("pager", False, lib and self.pad_row < rows - 6)
-        white("undo", False, bool(self.history))
+        white("undo", self.can_back())
         for n in ("tap", "metro", "solo", "stop", "convert", "double", "quantize", "new", "fixed",
                   "automate", "adddev", "master", "scale"):
             p.button_led(n, 0, 0)

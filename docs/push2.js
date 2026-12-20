@@ -791,6 +791,7 @@ class App {
     return out;
   }
   pageTitle() {
+    if (this.screen === 'nowplaying' && this.np_browse) return this.np_browse.name; // album opened with Go to album
     return { artist: (this.artist || {}).name || 'Artist', list: this.list_title, addto: 'Add to playlist', setup: 'Setup' }[this.screen] || '';
   }
 
@@ -849,7 +850,7 @@ class App {
     else if (['clip', 'browse', 'mix', 'device'].includes(name)) this.go({ clip: 'nowplaying', browse: 'playlists', mix: 'queue', device: 'devices' }[name]);
     else if (name === 'setup') this.go(this.screen === 'setup' ? 'nowplaying' : 'setup');
     else if (name === 'user') this.message = ['Push handed back', 'On the real Push, Live (or nothing) gets it now. Press any button to come back.', GREY];
-    else if (name === 'undo' && this.screen === 'nowplaying' && this.np_browse) { this.np_browse = null; this.np_off = null; }
+    else if ((name === 'undo' || name === 'low7') && this.screen === 'nowplaying' && this.np_browse) { this.np_browse = null; this.np_off = null; }
     else if (name === 'undo' || (name === 'low7' && this.history.length)) this.back();
     else if (/^low\d$/.test(name)) { const k = this.TABS[+name[3]][0]; if (k) this.go(k); }
     else if (/^up\d$/.test(name)) this.onUpper(+name[2]);
@@ -1200,7 +1201,7 @@ class App {
     const rows = Math.ceil(this.padItems().length / 8), lib = this.pad_mode === 'library' && scr !== 'nowplaying' && scr !== 'search';
     white('octup', false, lib && this.pad_row > 0); white('octdown', false, lib && this.pad_row < rows - 6);
     white('pagel', false, lib && this.pad_row > 0); white('pager', false, lib && this.pad_row < rows - 6);
-    white('undo', false, this.history.length > 0 || (scr === 'nowplaying' && !!this.np_browse));
+    white('undo', this.history.length > 0 || (scr === 'nowplaying' && !!this.np_browse));
     for (const n of ['tap', 'metro', 'solo', 'stop', 'convert', 'double', 'quantize', 'new', 'fixed', 'automate', 'adddev', 'master', 'scale']) white(n, false, false);
     this.TABS.forEach(([k], i) => {
       if (!k) col('low' + i, this.pageTitle() ? C_WHITE : (this.history.length ? C_DIM : C_OFF));
