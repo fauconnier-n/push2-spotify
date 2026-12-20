@@ -2,8 +2,11 @@
 
 Shows and controls Spotify on an Ableton Push 2 when Spotify is open and Ableton Live is not.
 When Live starts, the helper lets go of the Push so Live takes it over; when Live closes and
-Spotify is still open, Spotify mode comes back. Design: the approved mockup
-(claude.ai artifact "Push 2 in Spotify mode").
+Spotify is still open, Spotify mode comes back.
+
+**Try it in the browser:** <https://fauconnier-n.github.io/push2-spotify/> is an interactive Push 2 running the
+same screens and controls (demo player, or connect your own Spotify), with setup instructions. It is the
+reference for the UI and lives in `docs/`: when the app's screens or controls change, change `docs/push2.js` too.
 
 Runs from the shared venv in `C:\claude\push\.venv` (Python 3.12). Extra packages: `requests`, `psutil`.
 

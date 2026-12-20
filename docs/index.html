@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Push 2 Spotify mode</title>
+<meta name="description" content="Spotify on an Ableton Push 2: try the interactive Push in your browser, then set up the real thing.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/icon?family=Material+Icons|Material+Icons+Outlined" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <p class="kicker">Ableton Push 2 · Spotify · Windows</p>
+    <h1>Spotify mode for Push 2</h1>
+    <p class="lede">When Spotify is open and Ableton Live is not, your Push 2 becomes a Spotify controller: covers and song info on the screen,
+      playlists on the pads, transport on the buttons. Open Live and the Push goes back to Live. The Push below is the same app running in
+      your browser: play with the demo player, or connect your own Spotify and control it from here.</p>
+  </div>
+</header>
+
+<section class="stage" aria-label="Interactive Push 2">
+  <div class="wrap">
+    <div class="bar">
+      <div class="who"><span class="dot" id="srcDot"></span><span id="srcText">Demo player</span></div>
+      <div class="actions">
+        <button class="pill" id="btnDemo" type="button">Use the demo player</button>
+        <button class="pill primary" id="btnConnect" type="button">Connect my Spotify</button>
+        <button class="pill" id="btnLogout" type="button" hidden>Disconnect</button>
+      </div>
+    </div>
+    <div class="notice" id="notice" role="status" hidden></div>
+
+    <div class="connect" id="connectBox" hidden>
+      <h2>Connect your Spotify</h2>
+      <p>Spotify only lets an app's own users log in, so this page uses <strong>your</strong> Spotify app's Client ID (the same one the
+        Push app uses, if you set it up). Nothing leaves your browser except calls to Spotify.</p>
+      <ol>
+        <li>In the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify developer dashboard</a>, open your app
+          (or create one: see <a href="#spotify-app">step 2 below</a>) and click <em>Edit</em>.</li>
+        <li>Add this <strong>Redirect URI</strong> and save: <code id="redirUri"></code> <button class="mini" id="copyRedir" type="button">Copy</button></li>
+        <li>Paste the app's <strong>Client ID</strong> here and log in:</li>
+      </ol>
+      <form id="connectForm" class="row">
+        <label for="clientId" class="sr">Client ID</label>
+        <input id="clientId" name="clientId" placeholder="Client ID (32 characters)" autocomplete="off" spellcheck="false" required pattern="[0-9a-fA-F]{32}">
+        <button class="pill primary" type="submit">Log in with Spotify</button>
+        <button class="pill" type="button" id="connectCancel">Cancel</button>
+      </form>
+      <p class="small">Needs Spotify Premium for playback control, and something playing (or paused) in a Spotify app on a computer, phone or speaker.
+        The login is kept in this browser's local storage; <em>Disconnect</em> forgets it.</p>
+    </div>
+
+    <div class="fit" id="fit">
+      <div class="push" id="push">
+        <div class="r enc">
+          <div class="c170 around"><button class="knob" data-enc="tempo"></button><button class="knob" data-enc="swing"></button></div>
+          <div class="c56"></div>
+          <div class="c960 g8 knobs" id="knobs"></div>
+          <div class="c76"></div>
+          <div class="c170 center"><button class="knob big" data-enc="master"></button></div>
+        </div>
+        <div class="r h36">
+          <div class="c170 g2"><button class="b" data-b="tap">Tap Tempo</button><button class="b" data-b="metro">Metro&shy;nome</button></div>
+          <div class="c56"></div>
+          <div class="c960 g8 sel" id="upper"></div>
+          <div class="c76"></div>
+          <div class="c170 g2"><button class="b" data-b="setup">Setup</button><button class="b" data-b="user">User</button></div>
+        </div>
+        <div class="r h160">
+          <div class="c170"></div>
+          <div class="c56"></div>
+          <div class="c960 lcd"><canvas id="screen" width="1920" height="320" aria-label="Push 2 screen"></canvas></div>
+          <div class="c76"></div>
+          <div class="c170 g2 rows3">
+            <button class="b" data-b="adddev">Add Device</button><button class="b" data-b="addtrack">Add Track</button>
+            <button class="b" data-b="device">Device</button><button class="b" data-b="mix">Mix</button>
+            <button class="b" data-b="browse">Browse</button><button class="b" data-b="clip">Clip</button>
+          </div>
+        </div>
+        <div class="r h36">
+          <div class="c170"></div>
+          <div class="c56"></div>
+          <div class="c960 g8 sel" id="lower"></div>
+          <div class="c76 flex"><button class="b grow" data-b="master">Master</button></div>
+          <div class="c170"></div>
+        </div>
+        <div class="r main">
+          <div class="c170 g2 rows7" id="leftSide"></div>
+          <div class="c56 center"><div class="strip" id="strip" role="slider" aria-label="Touch strip: volume" aria-valuemin="0" aria-valuemax="100" tabindex="0"></div></div>
+          <div class="c960 pads" id="pads"></div>
+          <div class="c76 scenes" id="scenes"></div>
+          <div class="c170 rightcol">
+            <div class="arrows">
+              <span></span><button class="b" data-b="aup" aria-label="Up">▲</button><span></span>
+              <button class="b" data-b="aleft" aria-label="Left">◀&#xFE0E;</button><span></span><button class="b" data-b="aright" aria-label="Right">▶&#xFE0E;</button>
+              <span></span><button class="b" data-b="adown" aria-label="Down">▼</button><span></span>
+            </div>
+            <div class="g2 rows6" id="rightSide"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="help" id="help" aria-live="polite">Hover or click any button, knob or pad. Knobs turn with the mouse wheel (or drag up and down). Keyboard: Space plays, ← → skip, ↑ ↓ move, Enter selects, Esc goes back, Shift is Shift.</p>
+  </div>
+</section>
+
+<main class="wrap doc">
+  <h2 id="setup">Set up the real thing</h2>
+  <p>The app is a small Python program for <strong>Windows</strong> that runs in the background. It watches for Spotify and Ableton Live:
+    when Spotify runs and Live does not, it takes the Push; when Live starts, it lets go within about half a second so Live gets it as usual.</p>
+
+  <h3>What you need</h3>
+  <ul>
+    <li>An Ableton Push 2 on USB, with Ableton's driver (installed with Live). Live does not need to be installed for Spotify mode, only the driver.</li>
+    <li>Windows 10 or 11, <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3.12</a> and <a href="https://git-scm.com/" target="_blank" rel="noopener">Git</a>.</li>
+    <li>Spotify Premium (Spotify only allows playback control for Premium accounts).</li>
+  </ul>
+
+  <h3>1. Get the code</h3>
+<pre><code>git clone https://github.com/fauconnier-n/push2-spotify.git
+cd push2-spotify
+py -3.12 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt</code></pre>
+
+  <h3 id="spotify-app">2. Create your Spotify app</h3>
+  <ol>
+    <li>Go to the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify developer dashboard</a> and log in.</li>
+    <li><em>Create app</em>. Any name and description. Pick <strong>Web API</strong>.</li>
+    <li>Redirect URIs: add <code>http://127.0.0.1:8888/callback</code> (exactly this) for the Push app. To use this web page as well, also add
+      <code class="redir"></code>.</li>
+    <li>Save, then copy the <strong>Client ID</strong> from the app's settings. No client secret is needed: login uses PKCE.</li>
+    <li>New apps run in Development mode: under <em>User Management</em>, add the Spotify account (name and email) that will use it. Up to 5 people.</li>
+  </ol>
+
+  <h3>3. Log in and start</h3>
+<pre><code>.venv\Scripts\python.exe -m push2spotify setup &lt;CLIENT_ID&gt;
+.venv\Scripts\python.exe -m push2spotify run</code></pre>
+  <p>A browser opens for the Spotify login; the token is saved in <code>data\token.json</code> (never commit it). Open Spotify, and the Push switches to
+    Spotify mode a few seconds later. To start the helper at every Windows login (no console window):</p>
+<pre><code>powershell -ExecutionPolicy Bypass -File scripts\install_autostart.ps1          # remove with -Remove</code></pre>
+  <p>No Push at hand? <code>run --demo</code> uses the built-in fake player, and <code>preview --out preview</code> renders every screen to PNG.
+    Log: <code>data\push2spotify.log</code>. Settings and scene pins: <code>data\config.json</code>.</p>
+
+  <h3>Controls</h3>
+  <table>
+    <thead><tr><th scope="col">Control</th><th scope="col">What it does</th></tr></thead>
+    <tbody>
+      <tr><td>Buttons below the screen</td><td>Now Playing, Playlists, Albums, Liked, Search, Devices, Queue. The 8th one goes back, and shows the page name on pages that are not tabs.</td></tr>
+      <tr><td>Buttons above the screen</td><td>Whatever is written above them. Now Playing: like, shuffle, repeat, add to a playlist, go to album, go to artist, mute. Lists: play that item. Devices: play here.</td></tr>
+      <tr><td>Pads on Now Playing</td><td>One pad per song of the side panel: the songs of the playing album or playlist (or the queue). The 4 songs on screen are bright, the playing one green. Tap one to play it.</td></tr>
+      <tr><td>Go to album</td><td>Shows the album of the playing song in the side panel and on the pads, without leaving Now Playing. Press again (or Undo) to go back to what is playing.</td></tr>
+      <tr><td>Pads on other screens</td><td>Top 6 rows: 48 playlists (Note) or saved albums (Session) in each cover's colour, the playing one white. Octave ▲▼ scrolls a row, Page ‹ › a page. Layout shows the cover as 8×8 pixels.</td></tr>
+      <tr><td>Pad rows 7 and 8</td><td>Row 7: song progress, tap to jump. Row 8: previous, play, next, shuffle, repeat, like, volume −, volume +.</td></tr>
+      <tr><td>Search</td><td>The top 6 pad rows become a keyboard, mapped on the left of the screen. Upper 1 picks the type, upper 2 clears, Delete erases, upper 5 to 8 play a result (an artist opens their page).</td></tr>
+      <tr><td>Transport</td><td>Play (Shift: restart), ◀ ▶ previous / next (Shift: ±10 s), Record likes, Accent shuffles, Repeat, Mute. Master knob and touch strip: volume. Swing knob: fine seek.</td></tr>
+      <tr><td>Knobs</td><td>Now Playing: 1 seeks, 2 skips, 5 to 7 scroll the side panel, 8 is volume. Lists: they scroll; touching one highlights the item above it. ▲▼ move the highlight, Select plays it, Duplicate queues it, hold Select + pad queues.</td></tr>
+      <tr><td>Scene buttons</td><td>8 pins. Shift + scene pins what is playing; press to play it.</td></tr>
+      <tr><td>Add Track · Setup · User</td><td>Add the playing song to one of your playlists · pad and screen brightness · hand the Push back now (Spotify mode stays off until Spotify restarts).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Limits</h3>
+  <ul>
+    <li>Spotify's 2026 rules for new developer apps: Premium only, at most 5 users per app, search returns at most 10 results per type, and only your
+      own playlists can be read song by song (others still play, but their side panel shows the queue).</li>
+    <li>Windows lets one program at a time use the Push, so Spotify mode cannot run while Live is open.</li>
+    <li>Volume control needs a device that allows it (most phones do not). This page controls your Spotify devices; it does not play sound itself.</li>
+  </ul>
+
+  <p class="foot">Source and issues: <a href="https://github.com/fauconnier-n/push2-spotify">github.com/fauconnier-n/push2-spotify</a>.
+    Not affiliated with Ableton or Spotify. Spotify is a trademark of Spotify AB; Push is a trademark of Ableton AG.</p>
+</main>
+
+<script src="push2.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
