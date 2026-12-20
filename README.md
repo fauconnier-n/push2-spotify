@@ -51,10 +51,10 @@ Log: `data\push2spotify.log`. Settings and scene pins: `data\config.json`.
   5 songs high (white = tap to play, green = playing). Now Playing's right panel is the playing album or playlist
   from track 1, 2 columns of 5; Queue uses the same list across the whole screen, 4 columns of 5. Encoders or
   ▲ ▼ scroll. Go to album shows the album in that panel without leaving Now Playing (Undo closes it).
-- **Below the screen**: Now Playing, Playlists, Albums, Liked, Search, Devices, Queue.
+- **Below the screen**: Now Playing, Queue, Playlists, Albums, Liked, Search, Devices.
 - **Above the screen**: the action written above it (Now Playing: like, shuffle, repeat, add to playlist,
   go to album, go to artist, mute; lists: play that item; Devices: play here).
-- **Search** (5th button below the screen): top 6 pad rows become a keyboard, mapped on the left of the screen. Upper 1 = type filter,
+- **Search** (6th button below the screen): top 6 pad rows become a keyboard, mapped on the left of the screen. Upper 1 = type filter,
   upper 2 = clear, Delete = erase, upper 5–8 = play the result (an artist opens their songs).
 - **Transport**: Play (Shift = restart), ◀ ▶ previous/next (Shift = ±10 s), Record = like, Accent = shuffle,
   Repeat, Mute. Master encoder and touch strip = volume. Swing encoder = fine seek. Now Playing: encoder 1 seeks,

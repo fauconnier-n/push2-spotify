@@ -80,8 +80,8 @@ class Jobs:
 
 
 class App:
-    TABS = [("nowplaying", "Now Playing"), ("playlists", "Playlists"), ("albums", "Albums"), ("liked", "Liked"),
-            ("search", "Search"), ("devices", "Devices"), ("queue", "Queue"), ("", "")]
+    TABS = [("nowplaying", "Now Playing"), ("queue", "Queue"), ("playlists", "Playlists"), ("albums", "Albums"),
+            ("liked", "Liked"), ("search", "Search"), ("devices", "Devices"), ("", "")]
     FILTERS = [("all", "All types"), ("artist", "Artists"), ("track", "Songs"), ("album", "Albums"),
                ("playlist", "Playlists")]
 

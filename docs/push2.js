@@ -572,8 +572,8 @@ function keyColors(r, c, filt) {
 
 class App {
   constructor(backend, images) {
-    this.TABS = [['nowplaying', 'Now Playing'], ['playlists', 'Playlists'], ['albums', 'Albums'], ['liked', 'Liked'],
-      ['search', 'Search'], ['devices', 'Devices'], ['queue', 'Queue'], ['', '']];
+    this.TABS = [['nowplaying', 'Now Playing'], ['queue', 'Queue'], ['playlists', 'Playlists'], ['albums', 'Albums'],
+      ['liked', 'Liked'], ['search', 'Search'], ['devices', 'Devices'], ['', '']];
     this.FILTERS = [['all', 'All types'], ['artist', 'Artists'], ['track', 'Songs'], ['album', 'Albums'], ['playlist', 'Playlists']];
     this.images = images;
     let cfg = {}; try { cfg = JSON.parse(localStorage.getItem(LS.cfg) || '{}'); } catch (e) { /* ignore */ }
