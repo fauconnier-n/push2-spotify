@@ -19,6 +19,14 @@ REPEAT_CYCLE = ["off", "context", "track"]
 LIST_SCREENS = ("playlists", "albums", "liked", "queue", "list", "addto", "artist")
 
 
+PANEL_ROWS, PANEL_SIZE = 5, 10  # Now Playing side panel: 2 columns of 5 songs, like Spotify's track list
+
+
+def panel_last(n):
+    """Last scroll position of the side panel (a multiple of a column) for a list of n songs."""
+    return max(0, -(-(n - PANEL_SIZE) // PANEL_ROWS) * PANEL_ROWS)
+
+
 def led_rgb(rgb, gamma=1.6):
     """Screen colours look washed out on LEDs: darken mid tones."""
     return tuple(int(255 * (c / 255) ** gamma) for c in rgb)
@@ -251,7 +259,8 @@ class App:
         tracks = self._ctx_tracks.get(ctx["uri"]) if ctx else None
         if ctx and tracks:
             cur = next((i for i, x in enumerate(tracks) if x["uri"] == uri), -1)
-            start = self.np_off if self.np_off is not None else max(0, cur + 1 if cur + 1 < len(tracks) else cur)
+            start = self.np_off if self.np_off is not None else (max(0, cur) // PANEL_ROWS) * PANEL_ROWS
+            start = min(start, panel_last(len(tracks)))
             return {"title": ctx["name"], "tracks": tracks, "start": start, "ctx": ctx, "cur": cur}
         q = self.queue_items
         if ctx and ctx["kind"] == "album" and not self.np_browse:
@@ -263,7 +272,7 @@ class App:
 
     def scroll_panel(self, n):
         p = self.panel()
-        last = max(0, len(p["tracks"]) - 4)
+        last = panel_last(len(p["tracks"]))
         self.np_off = max(0, min(last, p["start"] + n))
 
     def browse_album(self):
@@ -460,7 +469,7 @@ class App:
         elif name == "aright":
             self.seek_by(10000) if self.shift else self.next()
         elif name in ("aup", "adown") and self.screen == "nowplaying":
-            self.scroll_panel(-4 if name == "aup" else 4)
+            self.scroll_panel(-PANEL_SIZE if name == "aup" else PANEL_SIZE)
         elif name in ("aup", "adown"):
             self.move_sel(-1 if name == "aup" else 1)
         elif name == "layout":
@@ -765,7 +774,7 @@ class App:
             elif name in ("e4", "e5", "e6"):
                 n = self._ticks("panel", delta, 4)
                 if n:
-                    self.scroll_panel(n)
+                    self.scroll_panel(n * PANEL_ROWS)
             return
         if scr == "devices":
             if name in ("e0", "e2", "e4", "e6"):
@@ -1011,7 +1020,7 @@ class App:
                     p.pad_rgb(r, c, (0, 0, 0))
                 elif k == pn["cur"]:
                     p.pad_rgb(r, c, PAL_FIXED[103])
-                elif start <= k < start + 4:
+                elif start <= k < start + PANEL_SIZE:
                     p.pad_rgb(r, c, bright)
                 else:
                     p.pad_rgb(r, c, dim)

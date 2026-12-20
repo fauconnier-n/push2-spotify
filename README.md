@@ -48,7 +48,7 @@ Log: `data\push2spotify.log`. Settings and scene pins: `data\config.json`.
   Bottom row = previous, play, next, shuffle, repeat, like, volume −, volume +. Layout = cover as 8×8 pixels.
   Hold Select + pad = add to queue.
   On Now Playing the top 6 rows are instead the songs of the right panel (the playing album or playlist, or
-  the queue): the 4 songs on screen are bright, the playing one green; tap one to play it. Encoders 5–7 or
+  the queue): the 10 songs on screen are bright, the playing one green; tap one to play it. Encoders 5–7 or
   ▲ ▼ scroll the panel. Go to album shows the album in that panel without leaving Now Playing (Undo closes it).
 - **Below the screen**: Now Playing, Playlists, Albums, Liked, Search, Devices, Queue.
 - **Above the screen**: the action written above it (Now Playing: like, shuffle, repeat, add to playlist,

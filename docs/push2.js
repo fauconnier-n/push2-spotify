@@ -7,6 +7,9 @@
 // ------------------------------------------------------------------ small helpers
 const now = () => Date.now() / 1000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// Now Playing side panel: 2 columns of 5 songs, like Spotify's track list
+const PANEL_ROWS = 5, PANEL_SIZE = 10;
+const panelLast = (n) => Math.max(0, Math.ceil((n - PANEL_SIZE) / PANEL_ROWS) * PANEL_ROWS);
 const rgb = (c) => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
 function strHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -689,7 +692,8 @@ class App {
     const tracks = ctx ? this._ctx_tracks[ctx.uri] : null;
     if (ctx && tracks && tracks.length) {
       const cur = tracks.findIndex((x) => x.uri === uri);
-      const start = this.np_off != null ? this.np_off : Math.max(0, cur + 1 < tracks.length ? cur + 1 : cur);
+      let start = this.np_off != null ? this.np_off : Math.floor(Math.max(0, cur) / PANEL_ROWS) * PANEL_ROWS;
+      start = Math.min(start, panelLast(tracks.length));
       return { title: ctx.name, tracks, start, ctx, cur };
     }
     let q = this.queue_items;
@@ -697,7 +701,7 @@ class App {
     if (ctx && this.np_browse) q = [];
     return { title: ctx ? ctx.name : (st.context_name || 'Up next'), tracks: q, start: this.np_off || 0, ctx: null, cur: -1, loading: !!ctx };
   }
-  scrollPanel(n) { const p = this.panel(); this.np_off = clamp(p.start + n, 0, Math.max(0, p.tracks.length - 4)); }
+  scrollPanel(n) { const p = this.panel(); this.np_off = clamp(p.start + n, 0, panelLast(p.tracks.length)); }
   browseAlbum() {
     const t = this.state.track;
     if (this.np_browse) { this.np_browse = null; this.np_off = null; return; }
@@ -814,7 +818,7 @@ class App {
     else if (name === 'mute') this.toggleMute();
     else if (name === 'aleft') this.shift ? this.seekBy(-10000) : this.prev();
     else if (name === 'aright') this.shift ? this.seekBy(10000) : this.next();
-    else if ((name === 'aup' || name === 'adown') && this.screen === 'nowplaying') this.scrollPanel(name === 'aup' ? -4 : 4);
+    else if ((name === 'aup' || name === 'adown') && this.screen === 'nowplaying') this.scrollPanel(name === 'aup' ? -PANEL_SIZE : PANEL_SIZE);
     else if (name === 'aup' || name === 'adown') this.moveSel(name === 'aup' ? -1 : 1);
     else if (name === 'layout') this.pad_mode = this.pad_mode === 'cover' ? 'library' : 'cover';
     else if (name === 'note') { this.pad_set = 'playlists'; this.pad_mode = 'library'; this.pad_row = 0; if (this.screen === 'nowplaying') this.go('playlists'); }
@@ -1008,7 +1012,7 @@ class App {
       if (name === 'e0') this.seekBy(delta * 2000);
       else if (name === 'e1') { const n = this._ticks('skip', delta, 6); for (let i = 0; i < Math.abs(n); i++) n > 0 ? this.next() : this.prev(); }
       else if (name === 'e7') this.setVolume(this.state.volume + delta);
-      else if (['e4', 'e5', 'e6'].includes(name)) { const n = this._ticks('panel', delta, 4); if (n) this.scrollPanel(n); }
+      else if (['e4', 'e5', 'e6'].includes(name)) { const n = this._ticks('panel', delta, 4); if (n) this.scrollPanel(n * PANEL_ROWS); }
       return;
     }
     if (scr === 'devices') {
@@ -1184,7 +1188,7 @@ class App {
       const bright = c0.map((x) => Math.max(60, x)), dim = c0.map((x) => Math.max(8, x / 5));
       for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) {
         const k = base + r * 8 + c;
-        P[r][c] = k >= pn.tracks.length ? [0, 0, 0] : k === pn.cur ? PAD_GREEN : (k >= pn.start && k < pn.start + 4 ? bright : dim);
+        P[r][c] = k >= pn.tracks.length ? [0, 0, 0] : k === pn.cur ? PAD_GREEN : (k >= pn.start && k < pn.start + PANEL_SIZE ? bright : dim);
       }
     } else {
       for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) {
@@ -1335,29 +1339,40 @@ class Screen {
     this.text(x, yb - 5, pt, f, [189, 189, 189]);
     this.text(x + twm - dtw, yb - 5, dt, f, [189, 189, 189]);
     this.bar(x + this.tl(pt, f) + 8, yb + 1, x + twm - dtw - 8, p / dur, WHITE, 5);
-    // side panel: 4 songs side by side; the pads below the screen show the same list
+    // side panel: the album or playlist as a numbered track list (2 columns of 5), like Spotify;
+    // the pads below the screen show the same list
     const xr = 474;
     this.line(xr, y0, xr, BODY_Y1, LINE);
-    const fh = this.font(11, 'semibold'), pn = app.panel(), tracks = pn.tracks, start = pn.start, items = tracks.slice(start, start + 4);
+    const fh = this.font(11, 'semibold'), pn = app.panel(), tracks = pn.tracks, start = pn.start;
+    const items = tracks.slice(start, start + PANEL_SIZE), n = tracks.length;
     const vol = st.volume || 0, muted = app.muted, vt = muted ? 'MUTED' : `VOL ${vol}%`, bx1 = W - 10;
     this.bar(bx1 - 70, y0 + 8, bx1, (muted ? app.unmute_volume : vol) / 100, muted ? [85, 85, 85] : GREEN);
     const vx = bx1 - 76 - this.tl(vt, fh);
     this.text(vx, y0 + 2, vt, fh, muted ? AMBER : GREY);
-    const pos = pn.ctx && items.length ? `  ${start + 1}-${start + items.length} of ${tracks.length}` : '';
+    let pos = n ? `  ${n} songs` : '';
+    if (n > PANEL_SIZE) pos = `  ${start + 1}-${start + items.length} of ${n}`;
     const ttl = this.fit(pn.title.toUpperCase(), fh, vx - xr - 24 - this.tl(pos, fh));
-    this.text(xr + 10, y0 + 2, ttl, fh, pn.ctx ? WHITE : GREY);
+    this.text(xr + 10, y0 + 2, ttl, fh, WHITE);
     this.text(xr + 10 + this.tl(ttl, fh), y0 + 2, pos, fh, [110, 110, 110]);
-    const cw = (W - xr) / 4, ftt = this.font(15, 'bold'), far = this.font(12);
+    const cw = (W - xr) / 2, fn = this.font(12), ftt = this.font(13, 'semibold'), far = this.font(11);
     items.forEach((q, i) => {
-      const cx = xr + i * cw + 10, playing = start + i === pn.cur;
-      const lines = this.wrap2(q.name, ftt, cw - 20);
-      lines.forEach((ln, j) => this.text(cx, y0 + 26 + j * 19, ln, ftt, playing ? GREEN : WHITE));
-      const ya = y0 + 26 + lines.length * 19 + 4;
-      this.wrap2(q.sub || '', far, cw - 20).forEach((ln, j) => this.text(cx, ya + j * 16, ln, far, [168, 168, 168]));
-      if (i < 3) { const lx = xr + (i + 1) * cw; this.line(lx, y0 + 22, lx, BODY_Y1 - 4, [26, 26, 26]); }
+      const col = Math.floor(i / PANEL_ROWS), row = i % PANEL_ROWS;
+      const x0 = xr + col * cw + 6, y = y0 + 19 + row * 21, k = start + i, playing = k === pn.cur;
+      if (playing) {
+        this.rrect(x0 - 2, y - 1, x0 + cw - 10, y + 19, 3, [34, 34, 36]);
+        this.text(x0 + 7, y + 3, '\u25B6', this.font(10), GREEN);
+      } else {
+        const num = String(k + 1);
+        this.text(x0 + 18 - this.tl(num, fn), y + 2, num, fn, [150, 150, 150]);
+      }
+      const tx = x0 + 26, room = x0 + cw - 16 - tx, name = this.fit(q.name, ftt, room);
+      this.text(tx, y + 1, name, ftt, playing ? GREEN : WHITE);
+      const left = room - this.tl(name, ftt) - 8;
+      if (left > 30 && q.sub) this.text(tx + room - left, y + 3, this.fit(q.sub, far, left), far, [150, 150, 150]);
     });
+    if (items.length > PANEL_ROWS) this.line(xr + cw, y0 + 20, xr + cw, BODY_Y1 - 4, [26, 26, 26]);
     if (!items.length) {
-      const msg = pn.loading && app.np_browse ? 'Loading…' : (pn.ctx || pn.loading) ? 'Last song' : 'Nothing queued';
+      const msg = pn.loading ? 'Loading\u2026' : 'Nothing queued';
       this.ctext(xr + (W - xr) / 2, y0 + 58, msg, this.font(14), GREY);
     }
   }

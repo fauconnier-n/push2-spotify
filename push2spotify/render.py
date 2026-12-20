@@ -227,13 +227,14 @@ def _now(img, d, app):
     dtw = d.textlength(dtxt, font=f)
     d.text((x + tw_max - dtw, yb - 5), dtxt, font=f, fill=(189, 189, 189))
     bar(d, x + d.textlength(ptxt, font=f) + 8, yb + 1, x + tw_max - dtw - 8, p / dur, WHITE, h=5)
-    # right: side panel, 4 songs side by side; the pads below the screen show the same list
+    # right: the album or playlist as a numbered track list (2 columns of 5), like Spotify;
+    # the pads below the screen show the same list
     xr = 474
     d.line([(xr, y0), (xr, BODY_Y1)], fill=LINE)
     fh = font(11, "semibold")
     pn = app.panel()
     tracks, start = pn["tracks"], pn["start"]
-    items = tracks[start:start + 4]
+    items = tracks[start:start + 10]
     vol = st.get("volume") or 0
     muted = app.muted
     vtxt = "MUTED" if muted else f"VOL {vol}%"
@@ -241,32 +242,42 @@ def _now(img, d, app):
     bar(d, bx1 - 70, y0 + 8, bx1, (app.unmute_volume if muted else vol) / 100, (85, 85, 85) if muted else GREEN)
     vx = bx1 - 76 - d.textlength(vtxt, font=fh)
     d.text((vx, y0 + 2), vtxt, font=fh, fill=AMBER if muted else GREY)
-    pos = f"  {start + 1}-{start + len(items)} of {len(tracks)}" if pn["ctx"] and items else ""
+    n = len(tracks)
+    pos = f"  {n} songs" if n else ""
+    if n > 10:
+        pos = f"  {start + 1}-{start + len(items)} of {n}"
     title = fit(d, pn["title"].upper(), fh, vx - xr - 24 - d.textlength(pos, font=fh))
-    d.text((xr + 10, y0 + 2), title, font=fh, fill=WHITE if pn["ctx"] else GREY)
+    d.text((xr + 10, y0 + 2), title, font=fh, fill=WHITE)
     d.text((xr + 10 + d.textlength(title, font=fh), y0 + 2), pos, font=fh, fill=(110, 110, 110))
-    cw = (W - xr) / 4
-    ftt, far = font(15, "bold"), font(12)
+    cw = (W - xr) / 2
+    fn, ftt, far = font(12), font(13, "semibold"), font(11)
+    fi = icon_font(10)
     for i, q in enumerate(items):
-        cx = xr + i * cw + 10
-        playing = start + i == pn["cur"]
-        lines = wrap2(d, q["name"], ftt, cw - 20)
-        for j, ln in enumerate(lines):
-            d.text((cx, y0 + 26 + j * 19), ln, font=ftt, fill=GREEN if playing else WHITE)
-        ya = y0 + 26 + len(lines) * 19 + 4
-        for j, ln in enumerate(wrap2(d, q.get("sub", ""), far, cw - 20)):
-            d.text((cx, ya + j * 16), ln, font=far, fill=(168, 168, 168))
-        if i < 3:
-            lx = xr + (i + 1) * cw
-            d.line([(lx, y0 + 22), (lx, BODY_Y1 - 4)], fill=(26, 26, 26))
-    if not items:
-        if pn.get("loading") and app.np_browse:
-            msg = "Loading…"
-        elif pn["ctx"] or pn.get("loading"):
-            msg = "Last song"
+        col, row = divmod(i, 5)
+        x0 = xr + col * cw + 6
+        y = y0 + 19 + row * 21
+        k = start + i
+        playing = k == pn["cur"]
+        if playing:
+            d.rounded_rectangle([x0 - 2, y - 1, x0 + cw - 10, y + 19], radius=3, fill=(34, 34, 36))
+        if playing and fi:
+            d.text((x0 + 8, y + 5), chr(ICONS["play"]), font=fi, fill=GREEN)
         else:
-            msg = "Nothing queued"
+            num = str(k + 1)
+            d.text((x0 + 18 - d.textlength(num, font=fn), y + 2), num, font=fn, fill=(150, 150, 150))
+        tx = x0 + 26
+        room = x0 + cw - 16 - tx
+        name = fit(d, q["name"], ftt, room)
+        d.text((tx, y + 1), name, font=ftt, fill=GREEN if playing else WHITE)
+        left = room - d.textlength(name, font=ftt) - 8
+        if left > 30 and q.get("sub"):
+            d.text((tx + room - left, y + 3), fit(d, q["sub"], far, left), font=far, fill=(150, 150, 150))
+    if len(items) > 5:
+        d.line([(xr + cw, y0 + 20), (xr + cw, BODY_Y1 - 4)], fill=(26, 26, 26))
+    if not items:
+        msg = "Loading…" if pn.get("loading") else "Nothing queued"
         ctext(d, xr + (W - xr) / 2, y0 + 58, msg, font(14), GREY)
+
 
 def _tiles(img, d, app):
     items, off, sel = app.list_view()
