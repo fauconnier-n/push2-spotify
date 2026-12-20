@@ -364,6 +364,7 @@ class SpotifyBackend {
     st.context_uri = ctx.uri || null;
     st.context_name = this.ctxNames[ctx.uri] || '';
     if (ctx.type === 'collection') st.context_name = 'Liked Songs';
+    else if (ctx.uri && !st.context_name && ctx.type === 'album' && tr && tr.album_id === ctx.uri.split(':').pop()) st.context_name = this.ctxNames[ctx.uri] = tr.album;
     else if (ctx.uri && !st.context_name && ctx.type === 'playlist') this._nameOf(ctx.uri);
     if (tr) st.liked = await this.isLiked(tr.uri);
     return st;
@@ -602,6 +603,7 @@ class App {
     this.message = null; this.toast = null;
     this._acc = {}; this._hold_poll_until = 0; this._last_track_uri = undefined;
     this._ctx_tracks = {}; this.np_browse = null; this.np_off = null;
+    this.np_stack = []; // what the side panel showed before each Go to album (null = the queue)
     this._last_queue = 0; this._last_devices = 0; this._polling = false;
     const pinKey = LS.pins + (b instanceof FakeBackend ? '.demo' : '');
     try { this.pins = JSON.parse(localStorage.getItem(pinKey) || 'null') || Array(8).fill(null); } catch (e) { this.pins = Array(8).fill(null); }
@@ -719,16 +721,25 @@ class App {
   scrollPanel(n) { const p = this.panel(); this.np_off = clamp(p.start + n, 0, panelLast(p.tracks.length)); }
   browseAlbum() {
     const t = this.state.track;
-    if (this.np_browse) { this.np_browse = null; this.np_off = null; return; }
     if (!t || !t.album_id) return;
     const prefix = t.uri.startsWith('fake:') ? 'fake:album:' : 'spotify:album:';
     const ctx = { kind: 'album', uri: prefix + t.album_id, id: t.album_id, name: t.album, image: t.image };
+    if ((this.np_browse ? this.np_browse.uri : this.state.context_uri) === ctx.uri) { this.showToast('Already showing this album'); return; }
+    this.np_stack.push(this.panel().ctx);
     this.np_browse = ctx; this.np_off = null;
     if (!(ctx.uri in this._ctx_tracks)) {
       const g = this.gen;
       this.jobs.add(async () => { const l = await this.b.contextTrackList(ctx.uri, ctx.name, ctx.image); if (g === this.gen) this._ctx_tracks[ctx.uri] = l; });
     }
   }
+  /** Back / Undo on Now Playing: the side panel shows again what it showed before Go to album. */
+  panelBack() {
+    const prev = this.np_stack.length ? this.np_stack.pop() : null;
+    this.np_browse = prev && prev.uri === this.state.context_uri ? null : prev;
+    this.np_off = null;
+  }
+  /** Something new was started from another page: the side panel follows it again. */
+  resetPanel() { this.np_browse = null; this.np_stack = []; this.np_off = null; }
   playFromPanel(k) {
     const p = this.panel();
     if (k >= p.tracks.length) return;
@@ -738,7 +749,7 @@ class App {
       const ctx = p.ctx;
       this.act(() => this.b.playContext(ctx, it.uri));
       this.state = Object.assign({}, this.state, { track: it, progress_ms: 0, ts: now(), is_playing: true, context_name: ctx.name, context_uri: ctx.uri });
-      this.np_browse = null; this.np_off = null;
+      this.np_off = null;
     } else {
       const j = this.queue_items.indexOf(it);
       if (j < 0) return;
@@ -763,7 +774,7 @@ class App {
     if (scr === 'nowplaying') {
       const rep = { off: ['Repeat off', 'dim'], context: ['Repeat all', 'green'], track: ['Repeat one', 'green'] };
       return [st.liked ? ['Liked', 'red'] : ['Like', null], st.shuffle ? ['Shuffle on', 'green'] : ['Shuffle off', null],
-        rep[st.repeat] || ['Repeat off', null], ['Add to…', null], ['Go to album', this.np_browse ? 'on' : null],
+        rep[st.repeat] || ['Repeat off', null], ['Add to…', null], ['Go to album', null],
         ['Go to artist', null], this.muted ? ['Muted', 'amber'] : ['Mute', null], ['', null]];
     }
     if (scr === 'search') {
@@ -791,7 +802,7 @@ class App {
     return out;
   }
   pageTitle() {
-    if (this.screen === 'nowplaying' && this.np_browse) return this.np_browse.name; // album opened with Go to album
+    if (this.screen === 'nowplaying' && this.np_stack.length) return 'Back'; // Go to album was used
     return { artist: (this.artist || {}).name || 'Artist', list: this.list_title, addto: 'Add to playlist', setup: 'Setup' }[this.screen] || '';
   }
 
@@ -850,7 +861,7 @@ class App {
     else if (['clip', 'browse', 'mix', 'device'].includes(name)) this.go({ clip: 'nowplaying', browse: 'playlists', mix: 'queue', device: 'devices' }[name]);
     else if (name === 'setup') this.go(this.screen === 'setup' ? 'nowplaying' : 'setup');
     else if (name === 'user') this.message = ['Push handed back', 'On the real Push, Live (or nothing) gets it now. Press any button to come back.', GREY];
-    else if ((name === 'undo' || name === 'low7') && this.screen === 'nowplaying' && this.np_browse) { this.np_browse = null; this.np_off = null; }
+    else if ((name === 'undo' || name === 'low7') && this.screen === 'nowplaying' && this.np_stack.length) this.panelBack();
     else if (name === 'undo' || (name === 'low7' && this.history.length)) this.back();
     else if (/^low\d$/.test(name)) { const k = this.TABS[+name[3]][0]; if (k) this.go(k); }
     else if (/^up\d$/.test(name)) this.onUpper(+name[2]);
@@ -905,6 +916,7 @@ class App {
       else if (this.shift) this.playContext(it);
       else this.openTracks(it.name, () => this.b.contextTracks(it), it);
     } else if (scr === 'list' && this.list_ctx) {
+      this.resetPanel();
       const ctx = this.list_ctx;
       this.act(() => this.b.playContext(ctx, it.uri));
       this.state = Object.assign({}, this.state, { track: it, progress_ms: 0, ts: now(), is_playing: true, context_name: ctx.name, context_uri: ctx.uri });
@@ -916,6 +928,7 @@ class App {
       }
     } else if (scr === 'liked' || scr === 'list') {
       const name = scr === 'liked' ? 'Liked Songs' : this.list_title;
+      this.resetPanel();
       this.act(() => this.b.playTracks(items, k, name));
       this.state = Object.assign({}, this.state, { track: it, progress_ms: 0, ts: now(), is_playing: true, context_name: name, context_uri: null });
     }
@@ -924,6 +937,7 @@ class App {
     if (this.select_held) { this._select_used = true; return this.enqueue(it); }
     if (it.kind === 'artist') this.openArtist(it);
     else if (it.kind === 'track') {
+      this.resetPanel();
       this.act(() => this.b.playTracks([it], 0, it.name));
       this.state = Object.assign({}, this.state, { track: it, progress_ms: 0, ts: now(), is_playing: true, context_uri: null, context_name: '' });
       this.go('nowplaying');
@@ -950,7 +964,7 @@ class App {
   playContext(it) {
     this.act(() => this.b.playContext(it));
     this.state = Object.assign({}, this.state, { context_uri: it.uri, context_name: it.name, is_playing: true });
-    this.np_browse = null; this.np_off = null;
+    this.resetPanel();
     this.go('nowplaying');
   }
   enqueue(it) {
@@ -1201,7 +1215,7 @@ class App {
     const rows = Math.ceil(this.padItems().length / 8), lib = this.pad_mode === 'library' && scr !== 'nowplaying' && scr !== 'search';
     white('octup', false, lib && this.pad_row > 0); white('octdown', false, lib && this.pad_row < rows - 6);
     white('pagel', false, lib && this.pad_row > 0); white('pager', false, lib && this.pad_row < rows - 6);
-    white('undo', this.history.length > 0 || (scr === 'nowplaying' && !!this.np_browse));
+    white('undo', this.history.length > 0 || (scr === 'nowplaying' && this.np_stack.length > 0));
     for (const n of ['tap', 'metro', 'solo', 'stop', 'convert', 'double', 'quantize', 'new', 'fixed', 'automate', 'adddev', 'master', 'scale']) white(n, false, false);
     this.TABS.forEach(([k], i) => {
       if (!k) col('low' + i, this.pageTitle() ? C_WHITE : (this.history.length ? C_DIM : C_OFF));

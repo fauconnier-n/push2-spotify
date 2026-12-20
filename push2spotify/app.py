@@ -119,6 +119,7 @@ class App:
         self._last_track_uri = None
         self._ctx_tracks = {}  # album/playlist uri -> its songs in order (None if Spotify won't let us read it)
         self.np_browse = None  # album opened with Go to album, shown in the Now Playing side panel
+        self.np_stack = []     # what the side panel showed before each Go to album (None = what is playing)
         self.np_off = None     # side panel scroll position, None = follow the playing song
         self._last_render = 0
         self._last_queue = 0
@@ -302,19 +303,30 @@ class App:
     def browse_album(self):
         """Go to album: show the album of the playing song in the side panel, stay on Now Playing."""
         t = self.state.get("track")
-        if self.np_browse:
-            self.np_browse, self.np_off = None, None
-            return
         if not t or not t.get("album_id"):
             return
         prefix = "fake:album:" if t["uri"].startswith("fake:") else "spotify:album:"
         ctx = {"kind": "album", "uri": prefix + t["album_id"], "id": t["album_id"], "name": t["album"],
                "image": t.get("image")}
+        if (self.np_browse or {"uri": self.state.get("context_uri")})["uri"] == ctx["uri"]:
+            self.show_toast("Already showing this album")
+            return
+        self.np_stack.append(self.panel()["ctx"])  # the album/playlist shown now (None = the queue)
         self.np_browse, self.np_off = ctx, None
         if ctx["uri"] not in self._ctx_tracks:
             def job():
                 self._ctx_tracks[ctx["uri"]] = self.b.context_track_list(ctx["uri"], ctx["name"], ctx["image"])
             self.jobs.add(job)
+
+    def panel_back(self):
+        """Back / Undo on Now Playing: the side panel shows again what it showed before Go to album."""
+        prev = self.np_stack.pop() if self.np_stack else None
+        self.np_browse = None if prev and prev["uri"] == self.state.get("context_uri") else prev
+        self.np_off = None
+
+    def reset_panel(self):
+        """Something new was started from another page: the side panel follows it again."""
+        self.np_browse, self.np_stack, self.np_off = None, [], None
 
     def play_from_panel(self, k):
         """Play song k of the side panel's list."""
@@ -329,7 +341,7 @@ class App:
             self.act(lambda: self.b.play_context(ctx, offset_uri=it["uri"]))
             self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True,
                               context_name=ctx["name"], context_uri=ctx["uri"])
-            self.np_browse, self.np_off = None, None
+            self.np_off = None
         else:
             j = next((i for i, x in enumerate(self.queue_items) if x is it), None)
             if j is None:
@@ -356,7 +368,7 @@ class App:
             rep = {"off": ("Repeat off", "dim"), "context": ("Repeat all", "green"), "track": ("Repeat one", "green")}
             return [("Liked", "red") if st["liked"] else ("Like", None),
                     ("Shuffle on", "green") if st["shuffle"] else ("Shuffle off", None),
-                    rep.get(st["repeat"], ("Repeat off", None)), ("Add to…", None), ("Go to album", "on" if self.np_browse else None),
+                    rep.get(st["repeat"], ("Repeat off", None)), ("Add to…", None), ("Go to album", None),
                     ("Go to artist", None), ("Muted", "amber") if self.muted else ("Mute", None), ("", None)]
         if scr == "search":
             f = self.FILTERS[self.search_filter][1]
@@ -424,13 +436,13 @@ class App:
 
     def page_title(self):
         """Shown in the 8th slot under the screen for pages that are not tabs."""
-        if self.screen == "nowplaying" and self.np_browse:
-            return self.np_browse["name"]  # album opened in the side panel with Go to album
+        if self.screen == "nowplaying" and self.np_stack:
+            return "Back"  # Go to album was used: back to what the side panel showed before
         return {"artist": (self.artist or {}).get("name", "Artist"), "list": self.list_title,
                 "addto": "Add to playlist", "setup": "Setup"}.get(self.screen, "")
 
     def can_back(self):
-        return bool(self.history) or (self.screen == "nowplaying" and self.np_browse is not None)
+        return bool(self.history) or (self.screen == "nowplaying" and bool(self.np_stack))
 
     def _snapshot(self):
         s = self.screen
@@ -529,8 +541,8 @@ class App:
             self.go("nowplaying" if self.screen == "setup" else "setup")
         elif name == "user":
             self.request_release = True
-        elif name in ("undo", "low7") and self.screen == "nowplaying" and self.np_browse:
-            self.np_browse, self.np_off = None, None
+        elif name in ("undo", "low7") and self.screen == "nowplaying" and self.np_stack:
+            self.panel_back()
         elif name == "undo" or (name == "low7" and self.history):
             self.back()
         elif name.startswith("low"):
@@ -611,6 +623,7 @@ class App:
             else:
                 self.open_tracks(it["name"], lambda: self.b.context_tracks(it), ctx=it)
         elif scr == "list" and self.list_ctx:
+            self.reset_panel()
             ctx = self.list_ctx
             self.act(lambda: self.b.play_context(ctx, offset_uri=it["uri"]))
             self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True,
@@ -622,6 +635,7 @@ class App:
                 self.queue_items = self.queue_items[k:]
         elif scr in ("liked", "list"):
             name = "Liked Songs" if scr == "liked" else self.list_title
+            self.reset_panel()
             self.act(lambda: self.b.play_tracks(items, k, name))
             self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True,
                               context_name=name, context_uri=None)
@@ -634,6 +648,7 @@ class App:
         if it["kind"] == "artist":
             self.open_artist(it)
         elif it["kind"] == "track":
+            self.reset_panel()
             self.act(lambda: self.b.play_tracks([it], 0, it["name"]))
             self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True,
                               context_uri=None, context_name="")
@@ -685,6 +700,7 @@ class App:
         self.jobs.add(job)
 
     def play_context(self, it):
+        self.reset_panel()
         self.act(lambda: self.b.play_context(it))
         self.state = dict(self.state, context_uri=it["uri"], context_name=it["name"], is_playing=True)
         self.go("nowplaying")

@@ -442,9 +442,27 @@ class SpotifyBackend:
         st["context_name"] = self._ctx_names.get(ctx.get("uri"), "")
         if ctx.get("type") == "collection":
             st["context_name"] = "Liked Songs"
+        elif ctx.get("uri") and not st["context_name"]:
+            st["context_name"] = self._context_name(ctx, tr)
         if tr:
             st["liked"] = self.is_liked(tr["uri"])
         return st
+
+    def _context_name(self, ctx, tr):
+        """Name of an album or playlist that is not in your library (looked up once)."""
+        uri = ctx["uri"]
+        cid = uri.split(":")[-1]
+        name = ""
+        if ctx.get("type") == "album" and tr and tr.get("album_id") == cid:
+            name = tr["album"]
+        elif ctx.get("type") in ("album", "playlist"):
+            try:
+                r = self._call(self.c.req, "GET", f"/{ctx['type']}s/{cid}", {"fields": "name"}) or {}
+                name = r.get("name", "")
+            except BackendError:
+                pass
+        self._ctx_names[uri] = name
+        return name
 
     def is_liked(self, uri, refresh=False):
         if uri.startswith("spotify:local"):
