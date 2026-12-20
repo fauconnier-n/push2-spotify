@@ -99,6 +99,7 @@ class App:
         self._acc = collections.defaultdict(float)
         self._hold_poll_until = 0
         self._last_track_uri = None
+        self._ctx_uris = {}  # playlist uri -> set of its track uris (None if Spotify won't let us read it)
         self._last_render = 0
         self._last_queue = 0
         self._last_devices = 0
@@ -158,6 +159,9 @@ class App:
                     self._last_track_uri = uri
                     self._last_queue = now
                     self.queue_items = self.b.queue()
+                    ctx = self.state.get("context_uri") or ""
+                    if ":playlist:" in ctx and ctx not in self._ctx_uris:
+                        self._ctx_uris[ctx] = self.b.context_track_uris(ctx)
                     if t:
                         self.want_image(t.get("image"))
                 if self.screen == "devices" and now - self._last_devices > 3:
@@ -226,6 +230,20 @@ class App:
     def list_view(self):
         items = self.list_items_for(self.screen)
         return items, self.offsets[self.screen], self.sel[self.screen]
+
+    def up_next(self):
+        """Songs for the Up Next panel. When an album or a playlist is playing, only its own songs
+        (songs you queued by hand and autoplay picks are left out). Returns (items, kind) where kind
+        is 'album', 'playlist' or None."""
+        ctx = self.state.get("context_uri") or ""
+        if ":album:" in ctx:
+            aid = ctx.split(":")[-1]
+            return [q for q in self.queue_items if q.get("album_id") == aid], "album"
+        if ":playlist:" in ctx:
+            uris = self._ctx_uris.get(ctx)
+            if uris:
+                return [q for q in self.queue_items if q["uri"] in uris], "playlist"
+        return self.queue_items, None
 
     def song_tag(self, k):
         if self.screen == "queue":

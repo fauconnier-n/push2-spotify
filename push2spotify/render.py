@@ -199,43 +199,64 @@ def _now(img, d, app):
         ctext(d, W / 2, 50, "Nothing playing", font(24, "bold"), WHITE)
         ctext(d, W / 2, 88, "Tap a playlist pad, or press Play", font(14), GREY)
         return
-    size = BODY_Y1 - BODY_Y0 - 4          # 124 px cover
-    paste_cover(img, app, t.get("image"), 10, BODY_Y0 + 2, size, radius=4)
-    x, tw_max = 10 + size + 18, 700 - (10 + size + 18) - 14
+    y0 = BODY_Y0
+    # left: 144 px column with a centred 124 px cover
+    size = 124
+    paste_cover(img, app, t.get("image"), 10, y0 + 2, size, radius=4)
+    # middle: 330 px column with status, title, artist, album and progress
+    x, tw_max = 152, 474 - 152 - 14
     src = f" · from {st['context_name']}" if st.get("context_name") else ""
     status = ("Playing" if st["is_playing"] else "Paused") + src
-    d.text((x, BODY_Y0 + 6), fit(d, status.upper(), font(12, "semibold"), tw_max), font=font(12, "semibold"),
-           fill=GREEN if st["is_playing"] else GREY)
-    title = wrap2(d, t["name"], font(28, "bold"), tw_max)
-    if len(title) == 1:
-        d.text((x, BODY_Y0 + 24), title[0], font=font(28, "bold"), fill=WHITE)
-        y = BODY_Y0 + 64
-    else:  # long titles: two lines, a bit smaller
-        title = wrap2(d, t["name"], font(22, "bold"), tw_max)
-        for j, ln in enumerate(title):
-            d.text((x, BODY_Y0 + 22 + j * 26), ln, font=font(22, "bold"), fill=WHITE)
-        y = BODY_Y0 + 76
-    d.text((x, y), fit(d, t["sub"], font(17, "semibold"), tw_max), font=font(17, "semibold"), fill=(225, 225, 225))
-    if y < BODY_Y0 + 70:
-        d.text((x, y + 22), fit(d, t["album"], font(15), tw_max), font=font(15), fill=(160, 160, 160))
+    fs = font(11, "semibold")
+    d.text((x, y0 + 2), fit(d, status.upper(), fs, tw_max), font=fs, fill=GREEN if st["is_playing"] else GREY)
+    ft = font(25, "bold")
+    title = wrap2(d, t["name"], ft, tw_max)
+    for j, ln in enumerate(title):
+        d.text((x, y0 + 15 + j * 26), ln, font=ft, fill=WHITE)
+    y = y0 + 15 + len(title) * 26 + 4
+    fa = font(16, "semibold")
+    d.text((x, y), fit(d, t["sub"], fa, tw_max), font=fa, fill=(225, 225, 225))
+    if y + 21 + 15 <= y0 + 108:
+        d.text((x, y + 21), fit(d, t["album"], font(13), tw_max), font=font(13), fill=(160, 160, 160))
     p = progress_now(st)
     dur = t.get("duration_ms") or 1
-    f = font(13)
-    yb = BODY_Y1 - 18
-    d.text((x, yb - 3), fmt_ms(p), font=f, fill=(189, 189, 189))
-    dtw = d.textlength(fmt_ms(dur), font=f)
-    d.text((x + tw_max - dtw, yb - 3), fmt_ms(dur), font=f, fill=(189, 189, 189))
-    bar(d, x + 44, yb + 5, x + tw_max - dtw - 10, p / dur, WHITE, h=5)
-    # right column: up next + volume
-    d.line([(712, BODY_Y0 + 4), (712, BODY_Y1 - 4)], fill=LINE)
-    d.text((726, BODY_Y0 + 4), "UP NEXT", font=font(11, "semibold"), fill=GREY)
-    for i, q in enumerate(app.queue_items[:4]):
-        yy = BODY_Y0 + 22 + i * 22
-        d.text((726, yy), fit(d, q["name"], font(13, "semibold"), 222), font=font(13, "semibold"), fill=WHITE)
+    f = font(12)
+    yb = BODY_Y1 - 13
+    ptxt, dtxt = fmt_ms(p), fmt_ms(dur)
+    d.text((x, yb - 5), ptxt, font=f, fill=(189, 189, 189))
+    dtw = d.textlength(dtxt, font=f)
+    d.text((x + tw_max - dtw, yb - 5), dtxt, font=f, fill=(189, 189, 189))
+    bar(d, x + d.textlength(ptxt, font=f) + 8, yb + 1, x + tw_max - dtw - 8, p / dur, WHITE, h=5)
+    # right: Up Next panel, 4 columns like the Queue screen, volume in its header
+    xr = 474
+    d.line([(xr, y0), (xr, BODY_Y1)], fill=LINE)
+    fh = font(11, "semibold")
+    items, kind = app.up_next()
+    d.text((xr + 10, y0 + 2), "UP NEXT", font=fh, fill=GREY)
     vol = st.get("volume") or 0
     muted = app.muted
-    d.text((726, BODY_Y1 - 21), "Muted" if muted else f"Vol {vol}%", font=font(12), fill=(189, 189, 189))
-    bar(d, 790, BODY_Y1 - 13, 948, (app.unmute_volume if muted else vol) / 100, (85, 85, 85) if muted else GREEN)
+    vtxt = "MUTED" if muted else f"VOL {vol}%"
+    bx1 = W - 10
+    bar(d, bx1 - 70, y0 + 8, bx1, (app.unmute_volume if muted else vol) / 100, (85, 85, 85) if muted else GREEN)
+    d.text((bx1 - 76 - d.textlength(vtxt, font=fh), y0 + 2), vtxt, font=fh, fill=AMBER if muted else GREY)
+    cw = (W - xr) / 4
+    ftt, far = font(15, "bold"), font(12)
+    for i, q in enumerate(items[:4]):
+        cx = xr + i * cw + 10
+        d.rounded_rectangle([cx, y0 + 26, cx + 7, y0 + 33], radius=2, fill=app.item_color(q))
+        d.text((cx + 13, y0 + 22), f"NEXT {i + 1}", font=fh, fill=GREY)
+        lines = wrap2(d, q["name"], ftt, cw - 20)
+        for j, ln in enumerate(lines):
+            d.text((cx, y0 + 40 + j * 19), ln, font=ftt, fill=WHITE)
+        ya = y0 + 40 + len(lines) * 19 + 4
+        for j, ln in enumerate(wrap2(d, q.get("sub", ""), far, cw - 20)):
+            d.text((cx, ya + j * 16), ln, font=far, fill=(168, 168, 168))
+        if i < 3:
+            lx = xr + (i + 1) * cw
+            d.line([(lx, y0 + 22), (lx, BODY_Y1 - 4)], fill=(26, 26, 26))
+    if not items:
+        msg = {"album": "Last song of the album", "playlist": "Last song of the playlist"}.get(kind, "Nothing queued")
+        ctext(d, xr + (W - xr) / 2, y0 + 58, msg, font(14), GREY)
 
 
 def _tiles(img, d, app):

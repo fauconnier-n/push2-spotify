@@ -243,6 +243,9 @@ class FakeBackend:
         n = abs(hash(ctx["uri"])) % 60
         return self.tracks[n:n + 12]
 
+    def context_track_uris(self, context_uri):
+        return None
+
     def artist_tracks(self, track):
         return [t for t in self.tracks if t["artist"] == track["artist"]][:10]
 
@@ -551,6 +554,25 @@ class SpotifyBackend:
         if ctx["kind"] == "artist":
             return self.artist_tracks({"artist": ctx["name"]})
         return []
+
+    def context_track_uris(self, context_uri):
+        """Track URIs of a playlist, so Up Next can hide songs that are not from it. None when unreadable
+        (Spotify only lets dev-mode apps read the items of your own playlists)."""
+        pid = context_uri.split(":")[-1]
+        out, offset = set(), 0
+        try:
+            while offset < 500:
+                page = self._call(self.c.req, "GET", f"/playlists/{pid}/items", {"limit": 50, "offset": offset}) or {}
+                for it in page.get("items", []):
+                    t = it.get("item") or it.get("track") or {}
+                    if t.get("uri"):
+                        out.add(t["uri"])
+                if not page.get("next"):
+                    break
+                offset += 50
+        except BackendError:
+            return None
+        return out
 
     def search(self, q, kind):
         q = q.strip()
