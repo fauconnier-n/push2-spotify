@@ -171,7 +171,7 @@ def render(app):
         return img
     label_row(d, 0, app.top_labels())
     body = {"nowplaying": _now, "playlists": _tiles, "albums": _tiles, "addto": _tiles, "artist": _tiles,
-            "liked": _songs, "queue": _songs, "list": _songs, "devices": _devices, "search": _search,
+            "liked": _songs, "queue": _queue, "list": _songs, "devices": _devices, "search": _search,
             "setup": _setup}[scr]
     body(img, d, app)
     tabs = [(n, "on" if k == scr else "dim") if n else ("", None) for k, n in app.TABS]
@@ -250,16 +250,26 @@ def _now(img, d, app):
     d.text((xr + 10, y0 + 2), title, font=fh, fill=WHITE)
     d.text((xr + 10 + d.textlength(title, font=fh), y0 + 2), pos, font=fh, fill=(110, 110, 110))
     cw = (W - xr) / 2
+    song_columns(d, xr, cw, items, start, pn["cur"])
+    if not items:
+        msg = "Loading…" if pn.get("loading") else "Nothing queued"
+        ctext(d, xr + (W - xr) / 2, y0 + 58, msg, font(14), GREY)
+
+
+def song_columns(d, x, cw, items, start, cur, sel=None, rows=5):
+    """Numbered song rows in columns of 5, like Spotify's track list. The playing one is green."""
+    y0 = BODY_Y0
     fn, ftt, far = font(12), font(13, "semibold"), font(11)
     fi = icon_font(10)
     for i, q in enumerate(items):
-        col, row = divmod(i, 5)
-        x0 = xr + col * cw + 6
+        col, row = divmod(i, rows)
+        x0 = x + col * cw + 6
         y = y0 + 19 + row * 21
         k = start + i
-        playing = k == pn["cur"]
-        if playing:
-            d.rounded_rectangle([x0 - 2, y - 1, x0 + cw - 10, y + 19], radius=3, fill=(34, 34, 36))
+        playing = k == cur
+        if playing or k == sel:
+            d.rounded_rectangle([x0 - 2, y - 1, x0 + cw - 10, y + 19], radius=3,
+                                fill=(34, 34, 36), outline=(110, 110, 115) if k == sel else None)
         if playing and fi:
             d.text((x0 + 8, y + 5), chr(ICONS["play"]), font=fi, fill=GREEN)
         else:
@@ -272,11 +282,28 @@ def _now(img, d, app):
         left = room - d.textlength(name, font=ftt) - 8
         if left > 30 and q.get("sub"):
             d.text((tx + room - left, y + 3), fit(d, q["sub"], far, left), font=far, fill=(150, 150, 150))
-    if len(items) > 5:
-        d.line([(xr + cw, y0 + 20), (xr + cw, BODY_Y1 - 4)], fill=(26, 26, 26))
+    for c in range(1, (len(items) + rows - 1) // rows):
+        d.line([(x + c * cw, y0 + 20), (x + c * cw, BODY_Y1 - 4)], fill=(26, 26, 26))
+
+
+def _queue(img, d, app):
+    """Queue: the Now Playing track list across the whole width, 4 columns of 5."""
+    items, off, sel = app.list_view()
+    y0 = BODY_Y0
+    fh = font(11, "semibold")
+    n = len(items)
+    shown = items[off:off + 20]
+    st = app.state
+    src = f"  ·  PLAYING FROM {st['context_name'].upper()}" if st.get("context_name") else ""
+    pos = f"  {off + 1}-{off + len(shown)} of {n}" if n > 20 else (f"  {n} songs" if n else "")
+    d.text((10, y0 + 2), "QUEUE", font=fh, fill=WHITE)
+    x = 10 + d.textlength("QUEUE", font=fh)
+    d.text((x, y0 + 2), pos, font=fh, fill=(110, 110, 110))
+    x += d.textlength(pos, font=fh)
+    d.text((x, y0 + 2), fit(d, src, fh, W - x - 10), font=fh, fill=GREY)
+    song_columns(d, 0, W / 4, shown, off, 0 if st.get("track") else -1, sel)
     if not items:
-        msg = "Loading…" if pn.get("loading") else "Nothing queued"
-        ctext(d, xr + (W - xr) / 2, y0 + 58, msg, font(14), GREY)
+        ctext(d, W / 2, 68, app.empty_text(), font(15), GREY)
 
 
 def _tiles(img, d, app):

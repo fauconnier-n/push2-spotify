@@ -22,6 +22,16 @@ LIST_SCREENS = ("playlists", "albums", "liked", "queue", "list", "addto", "artis
 PANEL_ROWS, PANEL_SIZE = 5, 10  # Now Playing side panel: 2 columns of 5 songs, like Spotify's track list
 
 
+QUEUE_COLS = 4  # Queue page: the same list style across the whole width, 4 columns of 5
+QUEUE_SIZE = QUEUE_COLS * PANEL_ROWS
+
+
+def song_pad_cols(screen):
+    """Pad columns that mirror the song columns on screen, one pad column per song column
+    (each under the left edge of its column on the screen), rows 0-4 = the 5 songs of that column."""
+    return {"nowplaying": (4, 6), "queue": (0, 2, 4, 6)}.get(screen)
+
+
 def panel_last(n):
     """Last scroll position of the side panel (a multiple of a column) for a list of n songs."""
     return max(0, -(-(n - PANEL_SIZE) // PANEL_ROWS) * PANEL_ROWS)
@@ -270,6 +280,20 @@ class App:
         return {"title": ctx["name"] if ctx else "Up next", "tracks": q, "start": self.np_off or 0,
                 "ctx": None, "cur": -1, "loading": bool(ctx)}
 
+    def song_view(self):
+        """(songs, first shown, playing index) for the screen whose pads are song pads."""
+        if self.screen == "queue":
+            return self.list_items_for("queue"), self.offsets["queue"], 0 if self.state.get("track") else -1
+        pn = self.panel()
+        return pn["tracks"], pn["start"], pn["cur"]
+
+    def song_at_pad(self, r, c):
+        cols = song_pad_cols(self.screen)
+        if not cols or c not in cols or r >= PANEL_ROWS:
+            return None
+        _, start, _ = self.song_view()
+        return start + cols.index(c) * PANEL_ROWS + r
+
     def scroll_panel(self, n):
         p = self.panel()
         last = panel_last(len(p["tracks"]))
@@ -347,7 +371,7 @@ class App:
                 out += [(("Playing here", "on") if dv["active"] else ("Play here", None)) if dv else ("", None),
                         ("", None)]
             return out
-        if scr == "setup":
+        if scr in ("setup", "queue"):
             return [("", None)] * 8
         items, off, _ = self.list_view()
         verb = "Add" if scr == "addto" else "Play"
@@ -552,7 +576,7 @@ class App:
                 self.act(lambda: self.b.transfer(dv["id"]))
                 self.show_toast(f"Playing on {dv['name']}")
             return
-        if scr in LIST_SCREENS:
+        if scr in LIST_SCREENS and scr != "queue":
             items, off, _ = self.list_view()
             k = off + i
             if k < len(items):
@@ -729,10 +753,17 @@ class App:
                 self.search_filter = c - 3
                 self._search_due = time.time()
             return
-        if r < 6 and self.screen == "nowplaying":
-            p = self.panel()
-            self.play_from_panel((p["start"] // 48) * 48 + r * 8 + c)
-            return
+        if song_pad_cols(self.screen):
+            if r < 6:
+                k = self.song_at_pad(r, c)
+                if k is not None:
+                    if self.screen == "queue":
+                        if k < len(self.list_items_for("queue")):
+                            self.sel["queue"] = k
+                            self.activate_list_item(k)
+                    else:
+                        self.play_from_panel(k)
+                return
         if r < 6:
             items = self.pad_items()
             k = (self.pad_row + r) * 8 + c
@@ -809,7 +840,7 @@ class App:
                 self.move_sel(n) if name == "tempo" else self.scroll(n)
 
     def on_touch(self, name):
-        if self.screen in LIST_SCREENS and name.startswith("e"):
+        if self.screen in LIST_SCREENS and self.screen != "queue" and name.startswith("e"):
             items, off, _ = self.list_view()
             k = off + int(name[1])
             if k < len(items):
@@ -817,6 +848,13 @@ class App:
 
     def scroll(self, n):
         scr = self.screen
+        if scr == "queue":
+            items = self.list_items_for(scr)
+            last = max(0, -(-(len(items) - QUEUE_SIZE) // PANEL_ROWS) * PANEL_ROWS)
+            self.offsets[scr] = max(0, min(last, self.offsets[scr] + n * PANEL_ROWS))
+            off = self.offsets[scr]
+            self.sel[scr] = max(off, min(off + QUEUE_SIZE - 1, self.sel[scr]))
+            return
         items = self.list_items_for(scr)
         last = max(0, len(items) - 8)
         self.offsets[scr] = max(0, min(last, self.offsets[scr] + n))
@@ -836,6 +874,13 @@ class App:
             return
         s = max(0, min(len(items) - 1, self.sel[scr] + n))
         self.sel[scr] = s
+        if scr == "queue":
+            off = self.offsets[scr]
+            if s < off:
+                self.offsets[scr] = (s // PANEL_ROWS) * PANEL_ROWS
+            elif s >= off + QUEUE_SIZE:
+                self.offsets[scr] = (s // PANEL_ROWS + 1) * PANEL_ROWS - QUEUE_SIZE
+            return
         if s < self.offsets[scr]:
             self.offsets[scr] = s
         elif s > self.offsets[scr] + 7:
@@ -1003,27 +1048,16 @@ class App:
         p.flush_palette()
 
     def _song_pads(self):
-        """Now Playing: one pad per song of the side panel's list, 8 per row. The 4 songs shown on the
-        screen are bright, the playing one is green, the rest dim."""
-        p, st = self.push, self.state
-        pn = self.panel()
-        tracks, start = pn["tracks"], pn["start"]
-        base = (start // 48) * 48
-        t = st.get("track")
-        col = self.item_color(t) if t and t.get("image") else (90, 90, 90)
-        bright = led_rgb(tuple(max(60, c) for c in col), 1.3)
-        dim = tuple(max(3, c // 6) for c in led_rgb(col))
+        """Pads laid out in columns like the songs on screen: white = a song you can play, green = playing."""
+        p = self.push
+        tracks, _, cur = self.song_view()
         for r in range(6):
             for c in range(8):
-                k = base + r * 8 + c
-                if k >= len(tracks):
+                k = self.song_at_pad(r, c)
+                if k is None or k >= len(tracks):
                     p.pad_rgb(r, c, (0, 0, 0))
-                elif k == pn["cur"]:
-                    p.pad_rgb(r, c, PAL_FIXED[103])
-                elif start <= k < start + PANEL_SIZE:
-                    p.pad_rgb(r, c, bright)
                 else:
-                    p.pad_rgb(r, c, dim)
+                    p.pad_rgb(r, c, PAL_FIXED[103] if k == cur else (170, 170, 170))
 
     def update_pads(self):
         p, st = self.push, self.state
@@ -1034,9 +1068,10 @@ class App:
                 for c in range(8):
                     p.pad_rgb(r, c, led_rgb(img.getpixel((c, r))) if img else (20, 20, 20))
             return
-        if self.screen == "nowplaying":
+        song_pads = bool(song_pad_cols(self.screen))
+        if song_pads:
             self._song_pads()
-        for r in range(6 if self.screen != "nowplaying" else 0):
+        for r in range(0 if song_pads else 6):
             for c in range(8):
                 if self.screen == "search":
                     bg, _ = render.key_colors(r, c, self.search_filter, led=True)

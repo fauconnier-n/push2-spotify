@@ -47,9 +47,10 @@ Log: `data\push2spotify.log`. Settings and scene pins: `data\config.json`.
   playing one white. Octave up/down scrolls a row, Page ‹ › a page. Row 7 = progress (tap to jump).
   Bottom row = previous, play, next, shuffle, repeat, like, volume −, volume +. Layout = cover as 8×8 pixels.
   Hold Select + pad = add to queue.
-  On Now Playing the top 6 rows are instead the songs of the right panel (the playing album or playlist, or
-  the queue): the 10 songs on screen are bright, the playing one green; tap one to play it. Encoders 5–7 or
-  ▲ ▼ scroll the panel. Go to album shows the album in that panel without leaving Now Playing (Undo closes it).
+  On Now Playing and Queue the pads mirror the song columns on screen instead: one pad column per song column,
+  5 songs high (white = tap to play, green = playing). Now Playing's right panel is the playing album or playlist
+  from track 1, 2 columns of 5; Queue uses the same list across the whole screen, 4 columns of 5. Encoders or
+  ▲ ▼ scroll. Go to album shows the album in that panel without leaving Now Playing (Undo closes it).
 - **Below the screen**: Now Playing, Playlists, Albums, Liked, Search, Devices, Queue.
 - **Above the screen**: the action written above it (Now Playing: like, shuffle, repeat, add to playlist,
   go to album, go to artist, mute; lists: play that item; Devices: play here).

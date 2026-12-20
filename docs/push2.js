@@ -9,6 +9,10 @@ const now = () => Date.now() / 1000;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // Now Playing side panel: 2 columns of 5 songs, like Spotify's track list
 const PANEL_ROWS = 5, PANEL_SIZE = 10;
+// Queue page: the same list style across the whole width, 4 columns of 5
+const QUEUE_COLS = 4, QUEUE_SIZE = QUEUE_COLS * PANEL_ROWS;
+// Pad columns that mirror the song columns on screen (rows 1-5 = the 5 songs of that column)
+const songPadCols = (screen) => ({ nowplaying: [4, 6], queue: [0, 2, 4, 6] })[screen] || null;
 const panelLast = (n) => Math.max(0, Math.ceil((n - PANEL_SIZE) / PANEL_ROWS) * PANEL_ROWS);
 const rgb = (c) => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
 function strHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
@@ -701,6 +705,17 @@ class App {
     if (ctx && this.np_browse) q = [];
     return { title: ctx ? ctx.name : (st.context_name || 'Up next'), tracks: q, start: this.np_off || 0, ctx: null, cur: -1, loading: !!ctx };
   }
+  /** [songs, first shown, playing index] for the screen whose pads are song pads. */
+  songView() {
+    if (this.screen === 'queue') return [this.listItemsFor('queue'), this.off('queue'), this.state.track ? 0 : -1];
+    const pn = this.panel();
+    return [pn.tracks, pn.start, pn.cur];
+  }
+  songAtPad(r, c) {
+    const cols = songPadCols(this.screen);
+    if (!cols || !cols.includes(c) || r >= PANEL_ROWS) return null;
+    return this.songView()[1] + cols.indexOf(c) * PANEL_ROWS + r;
+  }
   scrollPanel(n) { const p = this.panel(); this.np_off = clamp(p.start + n, 0, panelLast(p.tracks.length)); }
   browseAlbum() {
     const t = this.state.track;
@@ -763,7 +778,7 @@ class App {
       for (let i = 0; i < 4; i++) { const dv = this.devices[i]; out.push(dv ? (dv.active ? ['Playing here', 'on'] : ['Play here', null]) : ['', null], ['', null]); }
       return out;
     }
-    if (scr === 'setup') return Array(8).fill(['', null]);
+    if (scr === 'setup' || scr === 'queue') return Array(8).fill(['', null]);
     const [items, off] = this.listView();
     const verb = scr === 'addto' ? 'Add' : 'Play';
     const out = [];
@@ -869,7 +884,7 @@ class App {
       }
       return;
     }
-    if (LIST_SCREENS.includes(scr)) {
+    if (LIST_SCREENS.includes(scr) && scr !== 'queue') {
       const [items, off] = this.listView();
       const k = off + i;
       if (k < items.length) { this.sel[scr] = k; this.activateListItem(k); }
@@ -987,7 +1002,16 @@ class App {
       else { this.search_filter = c - 3; this._search_due = now(); }
       return;
     }
-    if (r < 6 && this.screen === 'nowplaying') { const p = this.panel(); this.playFromPanel(Math.floor(p.start / 48) * 48 + r * 8 + c); return; }
+    if (songPadCols(this.screen)) {
+      if (r < 6) {
+        const k = this.songAtPad(r, c);
+        if (k != null) {
+          if (this.screen === 'queue') { if (k < this.listItemsFor('queue').length) { this.sel.queue = k; this.activateListItem(k); } }
+          else this.playFromPanel(k);
+        }
+        return;
+      }
+    }
     if (r < 6) {
       const items = this.padItems(), k = (this.pad_row + r) * 8 + c;
       if (k < items.length) this.select_held ? this.enqueue(items[k]) : this.playContext(items[k]);
@@ -1043,13 +1067,20 @@ class App {
     }
   }
   onTouch(name) {
-    if (LIST_SCREENS.includes(this.screen) && /^e\d$/.test(name)) {
+    if (LIST_SCREENS.includes(this.screen) && this.screen !== 'queue' && /^e\d$/.test(name)) {
       const [items, off] = this.listView(), k = off + +name[1];
       if (k < items.length) this.sel[this.screen] = k;
     }
   }
   scroll(n) {
     const scr = this.screen, items = this.listItemsFor(scr);
+    if (scr === 'queue') {
+      const last = Math.max(0, Math.ceil((items.length - QUEUE_SIZE) / PANEL_ROWS) * PANEL_ROWS);
+      this.offsets[scr] = clamp(this.off(scr) + n * PANEL_ROWS, 0, last);
+      const off = this.off(scr);
+      this.sel[scr] = clamp(this.selOf(scr), off, off + QUEUE_SIZE - 1);
+      return;
+    }
     this.offsets[scr] = clamp(this.off(scr) + n, 0, Math.max(0, items.length - 8));
     const off = this.off(scr);
     this.sel[scr] = clamp(this.selOf(scr), off, off + 7);
@@ -1062,6 +1093,11 @@ class App {
     if (!items.length) return;
     const s = clamp(this.selOf(scr) + n, 0, items.length - 1);
     this.sel[scr] = s;
+    if (scr === 'queue') {
+      if (s < this.off(scr)) this.offsets[scr] = Math.floor(s / PANEL_ROWS) * PANEL_ROWS;
+      else if (s >= this.off(scr) + QUEUE_SIZE) this.offsets[scr] = (Math.floor(s / PANEL_ROWS) + 1) * PANEL_ROWS - QUEUE_SIZE;
+      return;
+    }
     if (s < this.off(scr)) this.offsets[scr] = s;
     else if (s > this.off(scr) + 7) this.offsets[scr] = s - 7;
   }
@@ -1182,13 +1218,12 @@ class App {
       for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) P[r][c] = px ? [px[(r * 8 + c) * 4], px[(r * 8 + c) * 4 + 1], px[(r * 8 + c) * 4 + 2]] : [20, 20, 20];
       return P;
     }
-    if (this.screen === 'nowplaying') {
-      const pn = this.panel(), base = Math.floor(pn.start / 48) * 48, t = st.track;
-      const c0 = t && t.image ? this.itemColor(t) : [90, 90, 90];
-      const bright = c0.map((x) => Math.max(60, x)), dim = c0.map((x) => Math.max(8, x / 5));
+    if (songPadCols(this.screen)) {
+      // pads in columns like the songs on screen: white = a song you can play, green = playing
+      const [tracks, , cur] = this.songView();
       for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) {
-        const k = base + r * 8 + c;
-        P[r][c] = k >= pn.tracks.length ? [0, 0, 0] : k === pn.cur ? PAD_GREEN : (k >= pn.start && k < pn.start + PANEL_SIZE ? bright : dim);
+        const k = this.songAtPad(r, c);
+        P[r][c] = k == null || k >= tracks.length ? [0, 0, 0] : k === cur ? PAD_GREEN : [225, 225, 225];
       }
     } else {
       for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) {
@@ -1210,7 +1245,7 @@ class App {
     if (r === 7) return ['Previous', 'Play / pause', 'Next', 'Shuffle', 'Repeat', 'Like', 'Volume −', 'Volume +'][c];
     if (r === 6) return 'Progress: jump to ' + Math.round(c * 12.5) + '%';
     if (this.screen === 'search') return 'Key: ' + KEY_LABELS[r * 8 + c];
-    if (this.screen === 'nowplaying') { const p = this.panel(), k = Math.floor(p.start / 48) * 48 + r * 8 + c; return p.tracks[k] ? 'Play ' + p.tracks[k].name : ''; }
+    if (songPadCols(this.screen)) { const k = this.songAtPad(r, c), t = k == null ? null : this.songView()[0][k]; return t ? 'Play ' + t.name : ''; }
     const it = this.padItems()[(this.pad_row + r) * 8 + c];
     return it ? 'Play ' + it.name : '';
   }
@@ -1303,7 +1338,7 @@ class Screen {
     if (app.message) { const [t, b, c] = app.message; this.ctext(W / 2, 46, t, this.font(24, 'bold'), c); this.ctext(W / 2, 86, b, this.font(14), [168, 168, 168]); return; }
     this.labelRow(0, app.topLabels());
     const scr = app.screen;
-    ({ nowplaying: this.now, playlists: this.tiles, albums: this.tiles, addto: this.tiles, artist: this.tiles, liked: this.songs, queue: this.songs,
+    ({ nowplaying: this.now, playlists: this.tiles, albums: this.tiles, addto: this.tiles, artist: this.tiles, liked: this.songs, queue: this.queue,
       list: this.songs, devices: this.devicesScr, search: this.search, setup: this.setup })[scr].call(this);
     const tabs = app.TABS.map(([k, n]) => (n ? [n, k === scr ? 'on' : 'dim'] : ['', null]));
     const title = app.pageTitle();
@@ -1354,27 +1389,43 @@ class Screen {
     const ttl = this.fit(pn.title.toUpperCase(), fh, vx - xr - 24 - this.tl(pos, fh));
     this.text(xr + 10, y0 + 2, ttl, fh, WHITE);
     this.text(xr + 10 + this.tl(ttl, fh), y0 + 2, pos, fh, [110, 110, 110]);
-    const cw = (W - xr) / 2, fn = this.font(12), ftt = this.font(13, 'semibold'), far = this.font(11);
+    this.songColumns(xr, (W - xr) / 2, items, start, pn.cur);
+    if (!items.length) {
+      const msg = pn.loading ? 'Loading\u2026' : 'Nothing queued';
+      this.ctext(xr + (W - xr) / 2, y0 + 58, msg, this.font(14), GREY);
+    }
+  }
+
+  /** Numbered song rows in columns of 5, like Spotify's track list. The playing one is green. */
+  songColumns(x, cw, items, start, cur, sel = null) {
+    const y0 = BODY_Y0, fn = this.font(12), ftt = this.font(13, 'semibold'), far = this.font(11);
     items.forEach((q, i) => {
       const col = Math.floor(i / PANEL_ROWS), row = i % PANEL_ROWS;
-      const x0 = xr + col * cw + 6, y = y0 + 19 + row * 21, k = start + i, playing = k === pn.cur;
-      if (playing) {
-        this.rrect(x0 - 2, y - 1, x0 + cw - 10, y + 19, 3, [34, 34, 36]);
-        this.text(x0 + 7, y + 3, '\u25B6', this.font(10), GREEN);
-      } else {
-        const num = String(k + 1);
-        this.text(x0 + 18 - this.tl(num, fn), y + 2, num, fn, [150, 150, 150]);
-      }
+      const x0 = x + col * cw + 6, y = y0 + 19 + row * 21, k = start + i, playing = k === cur;
+      if (playing || k === sel) this.rrect(x0 - 2, y - 1, x0 + cw - 10, y + 19, 3, [34, 34, 36], k === sel ? [110, 110, 115] : null);
+      if (playing) this.text(x0 + 7, y + 3, '\u25B6', this.font(10), GREEN);
+      else { const num = String(k + 1); this.text(x0 + 18 - this.tl(num, fn), y + 2, num, fn, [150, 150, 150]); }
       const tx = x0 + 26, room = x0 + cw - 16 - tx, name = this.fit(q.name, ftt, room);
       this.text(tx, y + 1, name, ftt, playing ? GREEN : WHITE);
       const left = room - this.tl(name, ftt) - 8;
       if (left > 30 && q.sub) this.text(tx + room - left, y + 3, this.fit(q.sub, far, left), far, [150, 150, 150]);
     });
-    if (items.length > PANEL_ROWS) this.line(xr + cw, y0 + 20, xr + cw, BODY_Y1 - 4, [26, 26, 26]);
-    if (!items.length) {
-      const msg = pn.loading ? 'Loading\u2026' : 'Nothing queued';
-      this.ctext(xr + (W - xr) / 2, y0 + 58, msg, this.font(14), GREY);
-    }
+    for (let c = 1; c < Math.ceil(items.length / PANEL_ROWS); c++) this.line(x + c * cw, y0 + 20, x + c * cw, BODY_Y1 - 4, [26, 26, 26]);
+  }
+
+  /** Queue: the Now Playing track list across the whole width, 4 columns of 5. */
+  queue() {
+    const app = this.app, [items, off, sel] = app.listView(), st = app.state, y0 = BODY_Y0, fh = this.font(11, 'semibold');
+    const n = items.length, shown = items.slice(off, off + QUEUE_SIZE);
+    const src = st.context_name ? '  \u00b7  PLAYING FROM ' + st.context_name.toUpperCase() : '';
+    const pos = n > QUEUE_SIZE ? `  ${off + 1}-${off + shown.length} of ${n}` : (n ? `  ${n} songs` : '');
+    this.text(10, y0 + 2, 'QUEUE', fh, WHITE);
+    let x = 10 + this.tl('QUEUE', fh);
+    this.text(x, y0 + 2, pos, fh, [110, 110, 110]);
+    x += this.tl(pos, fh);
+    this.text(x, y0 + 2, this.fit(src, fh, W - x - 10), fh, GREY);
+    this.songColumns(0, W / QUEUE_COLS, shown, off, st.track ? 0 : -1, sel);
+    if (!n) this.ctext(W / 2, 68, app.emptyText(), this.font(15), GREY);
   }
 
   tiles() {
