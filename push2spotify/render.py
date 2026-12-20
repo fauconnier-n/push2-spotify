@@ -276,10 +276,16 @@ BLUE_A, BLUE_B = (22, 58, 120), (50, 125, 205)     # letters: checkerboard of tw
 GREY_A, GREY_B = (48, 48, 52), (92, 92, 98)        # digits and punctuation: two greys
 
 
-def key_colors(r, c, filt):
+# Pad LEDs render green strongly, so the dark blue needs almost no green to read as navy, not cyan.
+LED_BLUE_A = (0, 4, 110)
+
+
+def key_colors(r, c, filt, led=False):
     """(bg, fg) for keyboard pad r,c: shared by the screen map and the real pads."""
     alt = (r + c) % 2
     if r < 3 or (r == 3 and c < 2):
+        if led and not alt:
+            return LED_BLUE_A, (244, 244, 244)
         return (BLUE_B if alt else BLUE_A), (244, 244, 244)
     if r < 5:
         return (GREY_B if alt else GREY_A), (244, 244, 244)

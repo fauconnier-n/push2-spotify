@@ -910,8 +910,8 @@ class App:
         for r in range(6):
             for c in range(8):
                 if self.screen == "search":
-                    bg, _ = render.key_colors(r, c, self.search_filter)
-                    p.pad_rgb(r, c, led_rgb(bg, 1.3))
+                    bg, _ = render.key_colors(r, c, self.search_filter, led=True)
+                    p.pad_rgb(r, c, bg if bg == render.LED_BLUE_A else led_rgb(bg, 1.3))
                     continue
                 items = self.pad_items()
                 k = (self.pad_row + r) * 8 + c
