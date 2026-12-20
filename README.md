@@ -46,8 +46,8 @@ Log: `data\push2spotify.log`. Settings and scene pins: `data\config.json`.
   Hold Select + pad = add to queue.
 - **Below the screen**: Now Playing, Playlists, Albums, Liked, Queue, Devices, Search.
 - **Above the screen**: the action written above it (Now Playing: like, shuffle, repeat, add to playlist,
-  go to album, go to artist, mute, search; lists: play that item; Devices: play here).
-- **Search**: top 6 pad rows become a keyboard, mapped on the left of the screen. Upper 1 = type filter,
+  go to album, go to artist, mute; lists: play that item; Devices: play here).
+- **Search** (7th button below the screen): top 6 pad rows become a keyboard, mapped on the left of the screen. Upper 1 = type filter,
   upper 2 = clear, Delete = erase, upper 5–8 = play the result (an artist opens their songs).
 - **Transport**: Play (Shift = restart), ◀ ▶ previous/next (Shift = ±10 s), Record = like, Accent = shuffle,
   Repeat, Mute. Master encoder and touch strip = volume. Swing encoder = fine seek. Now Playing: encoder 1 seeks,

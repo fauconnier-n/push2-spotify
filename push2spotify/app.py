@@ -245,13 +245,13 @@ class App:
             return [("Liked", "red") if st["liked"] else ("Like", None),
                     ("Shuffle on", "green") if st["shuffle"] else ("Shuffle off", None),
                     rep.get(st["repeat"], ("Repeat off", None)), ("Add to…", None), ("Go to album", None),
-                    ("Go to artist", None), ("Muted", "amber") if self.muted else ("Mute", None), ("Search", None)]
+                    ("Go to artist", None), ("Muted", "amber") if self.muted else ("Mute", None), ("", None)]
         if scr == "search":
             f = self.FILTERS[self.search_filter][1]
             res = self.search_results[self.search_offset:self.search_offset + 4]
             plays = [("Open" if r["kind"] == "artist" else "Play", None) for r in res]
             plays += [("", None)] * (4 - len(plays))
-            return [(f, "on" if self.search_filter else None), ("Clear", None), ("", None), ("", None)] + plays
+            return [(f, "on" if self.search_filter else None, "filter"), ("Clear", None), ("", None), ("", None)] + plays
         if scr == "devices":
             out = []
             for i in range(4):
@@ -433,8 +433,6 @@ class App:
                 self.open_list(t, album=(i == 4))
             elif i == 6:
                 self.toggle_mute()
-            elif i == 7:
-                self.go("search")
             return
         if scr == "search":
             if i == 0:
@@ -885,8 +883,8 @@ class App:
             else:
                 rgb(f"low{i}", C_WHITE if k == scr else C_DIM)
         style_idx = {None: C_DIM, "dim": C_DIM, "on": C_WHITE, "green": C_GREEN, "red": C_RED, "amber": C_AMBER}
-        for i, (text, style) in enumerate(self.top_labels()):
-            rgb(f"up{i}", style_idx[style] if text else C_OFF)
+        for i, lab in enumerate(self.top_labels()):
+            rgb(f"up{i}", style_idx[lab[1]] if lab[0] else C_OFF)
         # scene buttons = pins
         for i, pin in enumerate(self.cfg["pins"]):
             if not pin:

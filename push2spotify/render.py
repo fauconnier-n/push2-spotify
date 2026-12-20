@@ -59,13 +59,43 @@ BODY_Y0 = LABEL_H + 1  # body area: y 16 .. 143 (128 px)
 BODY_Y1 = H - LABEL_H - 1
 
 
+# Segoe Fluent Icons (Windows 11) code points for the label icons
+ICONS = {"play": 0xE768, "shuffle": 0xE8B1, "rep_all": 0xE8EE, "rep_one": 0xE8ED, "heart": 0xEB51,
+         "heart_f": 0xEB52, "add": 0xE710, "album": 0xE93C, "artist": 0xE77B, "vol": 0xE767, "mute": 0xE74F,
+         "search": 0xE721, "back": 0xE72B, "speakers": 0xE7F5, "note": 0xE8D6, "settings": 0xE713,
+         "check": 0xE73E, "filter": 0xE71C, "clear": 0xE711, "open": 0xE76C, "playlist": 0xE90B,
+         "queue": 0xE9D5}
+LABEL_ICONS = {"liked": "heart_f", "like": "heart", "shuffle on": "shuffle", "shuffle off": "shuffle",
+               "repeat off": "rep_all", "repeat all": "rep_all", "repeat one": "rep_one", "add to…": "add",
+               "go to album": "album", "go to artist": "artist", "mute": "vol", "muted": "mute", "play": "play",
+               "open": "open", "songs": "note", "now": "play", "add": "add", "playing here": "check",
+               "play here": "speakers", "clear": "clear", "all types": "filter", "artists": "filter",
+               "albums": "album", "playlists": "playlist", "now playing": "note", "liked songs": "heart_f",
+               "queue": "queue", "devices": "speakers", "search": "search", "back": "back", "setup": "settings"}
+
+
+def icon_font(size=11):
+    key = ("icons", size)
+    if key not in _fonts:
+        try:
+            _fonts[key] = ImageFont.truetype(FONT_DIR + "SegoeIcons.ttf", size)
+        except OSError:
+            _fonts[key] = None
+    return _fonts[key]
+
+
 def label_row(d, y, labels):
-    """8 labels hugging the screen edge; each is (text, style), style None|'on'|'dim'|'green'|'red'|'amber'."""
+    """8 labels hugging the screen edge, each with a small icon.
+    Each label is (text, style[, icon]); style None|'on'|'dim'|'green'|'red'|'amber'."""
     cw = W / 8
     f = font(10, "semibold")
-    for i, (text, style) in enumerate(labels):
+    fi = icon_font(11)
+    for i, lab in enumerate(labels):
+        text, style = lab[0], lab[1]
         if not text:
             continue
+        icon = lab[2] if len(lab) > 2 else LABEL_ICONS.get(text.lower())
+        glyph = chr(ICONS[icon]) if icon and fi else ""
         x0, x1 = i * cw + 3, (i + 1) * cw - 3
         text = text.upper()
         fg = (208, 208, 208)
@@ -75,7 +105,13 @@ def label_row(d, y, labels):
             fg = (0, 0, 0)
         elif style == "dim":
             fg = DIM
-        ctext(d, (x0 + x1) / 2, y, text, f, fg, width=x1 - x0 - 4)
+        gw = d.textlength(glyph, font=fi) + 4 if glyph else 0
+        text = fit(d, text, f, x1 - x0 - 6 - gw)
+        tw = d.textlength(text, font=f)
+        sx = (x0 + x1) / 2 - (gw + tw) / 2
+        if glyph:
+            d.text((sx, y + 2), glyph, font=fi, fill=fg)
+        d.text((sx + gw, y), text, font=f, fill=fg)
 
 
 def paste_cover(img, app, url, x, y, size, radius=3):
@@ -140,7 +176,7 @@ def render(app):
     body(img, d, app)
     tabs = [(n, "on" if k == scr else "dim") if n else ("", None) for k, n in app.TABS]
     title = app.page_title()
-    tabs[7] = (title, "on") if title else (("Back", "dim") if app.history else ("", None))
+    tabs[7] = (title, "on", "back") if title else (("Back", "dim") if app.history else ("", None))
     label_row(d, H - LABEL_H, tabs)
     if app.toast and app.toast[1] > time.time():
         f = font(15, "semibold")
