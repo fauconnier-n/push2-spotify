@@ -243,8 +243,10 @@ class FakeBackend:
         n = abs(hash(ctx["uri"])) % 60
         return self.tracks[n:n + 12]
 
-    def context_track_uris(self, context_uri):
-        return None
+    def context_track_list(self, uri, name="", image=None):
+        if ":album:" in uri:
+            return [t for t in self.tracks if t["album"] == uri.split(":")[-1]][:12]
+        return self.context_tracks({"uri": uri})
 
     def artist_tracks(self, track):
         return [t for t in self.tracks if t["artist"] == track["artist"]][:10]
@@ -555,24 +557,23 @@ class SpotifyBackend:
             return self.artist_tracks({"artist": ctx["name"]})
         return []
 
-    def context_track_uris(self, context_uri):
-        """Track URIs of a playlist, so Up Next can hide songs that are not from it. None when unreadable
-        (Spotify only lets dev-mode apps read the items of your own playlists)."""
-        pid = context_uri.split(":")[-1]
-        out, offset = set(), 0
+    def context_track_list(self, uri, name="", image=None):
+        """All songs of an album or playlist, in order, for the Now Playing side panel and pads.
+        None when Spotify won't let us read it."""
+        cid = uri.split(":")[-1]
         try:
+            if ":album:" in uri:
+                return self.context_tracks({"kind": "album", "id": cid, "name": name, "image": image})
+            out, offset = [], 0
             while offset < 500:
-                page = self._call(self.c.req, "GET", f"/playlists/{pid}/items", {"limit": 50, "offset": offset}) or {}
-                for it in page.get("items", []):
-                    t = it.get("item") or it.get("track") or {}
-                    if t.get("uri"):
-                        out.add(t["uri"])
+                page = self._call(self.c.req, "GET", f"/playlists/{cid}/items", {"limit": 50, "offset": offset}) or {}
+                out += [x for x in (_track(it.get("item") or it.get("track")) for it in page.get("items", [])) if x]
                 if not page.get("next"):
                     break
                 offset += 50
+            return out
         except BackendError:
             return None
-        return out
 
     def search(self, q, kind):
         q = q.strip()

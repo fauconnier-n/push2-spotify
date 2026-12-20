@@ -99,7 +99,9 @@ class App:
         self._acc = collections.defaultdict(float)
         self._hold_poll_until = 0
         self._last_track_uri = None
-        self._ctx_uris = {}  # playlist uri -> set of its track uris (None if Spotify won't let us read it)
+        self._ctx_tracks = {}  # album/playlist uri -> its songs in order (None if Spotify won't let us read it)
+        self.np_browse = None  # album opened with Go to album, shown in the Now Playing side panel
+        self.np_off = None     # side panel scroll position, None = follow the playing song
         self._last_render = 0
         self._last_queue = 0
         self._last_devices = 0
@@ -156,12 +158,15 @@ class App:
                 uri = t and t["uri"]
                 now = time.time()
                 if uri != self._last_track_uri or now - self._last_queue > 8:
+                    if uri != self._last_track_uri:
+                        self.np_off = None  # side panel follows the new song
                     self._last_track_uri = uri
                     self._last_queue = now
                     self.queue_items = self.b.queue()
                     ctx = self.state.get("context_uri") or ""
-                    if ":playlist:" in ctx and ctx not in self._ctx_uris:
-                        self._ctx_uris[ctx] = self.b.context_track_uris(ctx)
+                    if (":playlist:" in ctx or ":album:" in ctx) and ctx not in self._ctx_tracks:
+                        self._ctx_tracks[ctx] = self.b.context_track_list(
+                            ctx, self.state.get("context_name", ""), t and t.get("image"))
                     if t:
                         self.want_image(t.get("image"))
                 if self.screen == "devices" and now - self._last_devices > 3:
@@ -231,19 +236,75 @@ class App:
         items = self.list_items_for(self.screen)
         return items, self.offsets[self.screen], self.sel[self.screen]
 
-    def up_next(self):
-        """Songs for the Up Next panel. When an album or a playlist is playing, only its own songs
-        (songs you queued by hand and autoplay picks are left out). Returns (items, kind) where kind
-        is 'album', 'playlist' or None."""
-        ctx = self.state.get("context_uri") or ""
-        if ":album:" in ctx:
-            aid = ctx.split(":")[-1]
-            return [q for q in self.queue_items if q.get("album_id") == aid], "album"
-        if ":playlist:" in ctx:
-            uris = self._ctx_uris.get(ctx)
-            if uris:
-                return [q for q in self.queue_items if q["uri"] in uris], "playlist"
-        return self.queue_items, None
+    def panel(self):
+        """What the Now Playing side panel (and the pads under it) show.
+        Returns dict(title, tracks, start, ctx, cur): the album opened with Go to album, else the
+        album or playlist that is playing (all its songs, starting after the current one), else the queue."""
+        st = self.state
+        t = st.get("track")
+        uri = t and t["uri"]
+        ctx = self.np_browse
+        if ctx is None and st.get("context_uri") and (":album:" in st["context_uri"] or ":playlist:" in st["context_uri"]):
+            cu = st["context_uri"]
+            ctx = {"kind": "album" if ":album:" in cu else "playlist", "uri": cu, "id": cu.split(":")[-1],
+                   "name": st.get("context_name") or ("Album" if ":album:" in cu else "Playlist")}
+        tracks = self._ctx_tracks.get(ctx["uri"]) if ctx else None
+        if ctx and tracks:
+            cur = next((i for i, x in enumerate(tracks) if x["uri"] == uri), -1)
+            start = self.np_off if self.np_off is not None else max(0, cur + 1 if cur + 1 < len(tracks) else cur)
+            return {"title": ctx["name"], "tracks": tracks, "start": start, "ctx": ctx, "cur": cur}
+        q = self.queue_items
+        if ctx and ctx["kind"] == "album" and not self.np_browse:
+            q = [x for x in q if x.get("album_id") == ctx["id"]]
+        if ctx and self.np_browse:
+            q = []  # still loading
+        return {"title": ctx["name"] if ctx else "Up next", "tracks": q, "start": self.np_off or 0,
+                "ctx": None, "cur": -1, "loading": bool(ctx)}
+
+    def scroll_panel(self, n):
+        p = self.panel()
+        last = max(0, len(p["tracks"]) - 4)
+        self.np_off = max(0, min(last, p["start"] + n))
+
+    def browse_album(self):
+        """Go to album: show the album of the playing song in the side panel, stay on Now Playing."""
+        t = self.state.get("track")
+        if self.np_browse:
+            self.np_browse, self.np_off = None, None
+            return
+        if not t or not t.get("album_id"):
+            return
+        prefix = "fake:album:" if t["uri"].startswith("fake:") else "spotify:album:"
+        ctx = {"kind": "album", "uri": prefix + t["album_id"], "id": t["album_id"], "name": t["album"],
+               "image": t.get("image")}
+        self.np_browse, self.np_off = ctx, None
+        if ctx["uri"] not in self._ctx_tracks:
+            def job():
+                self._ctx_tracks[ctx["uri"]] = self.b.context_track_list(ctx["uri"], ctx["name"], ctx["image"])
+            self.jobs.add(job)
+
+    def play_from_panel(self, k):
+        """Play song k of the side panel's list."""
+        p = self.panel()
+        if k >= len(p["tracks"]):
+            return
+        it = p["tracks"][k]
+        if self.select_held:
+            return self.enqueue(it)
+        if p["ctx"]:
+            ctx = p["ctx"]
+            self.act(lambda: self.b.play_context(ctx, offset_uri=it["uri"]))
+            self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True,
+                              context_name=ctx["name"], context_uri=ctx["uri"])
+            self.np_browse, self.np_off = None, None
+        else:
+            j = next((i for i, x in enumerate(self.queue_items) if x is it), None)
+            if j is None:
+                return
+            self.act(lambda: self.b.skip_to(j + 1))
+            self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True)
+            self.queue_items = self.queue_items[j + 1:]
+            self.np_off = None
 
     def song_tag(self, k):
         if self.screen == "queue":
@@ -262,7 +323,7 @@ class App:
             rep = {"off": ("Repeat off", "dim"), "context": ("Repeat all", "green"), "track": ("Repeat one", "green")}
             return [("Liked", "red") if st["liked"] else ("Like", None),
                     ("Shuffle on", "green") if st["shuffle"] else ("Shuffle off", None),
-                    rep.get(st["repeat"], ("Repeat off", None)), ("Add to…", None), ("Go to album", None),
+                    rep.get(st["repeat"], ("Repeat off", None)), ("Add to…", None), ("Go to album", "on" if self.np_browse else None),
                     ("Go to artist", None), ("Muted", "amber") if self.muted else ("Mute", None), ("", None)]
         if scr == "search":
             f = self.FILTERS[self.search_filter][1]
@@ -398,14 +459,20 @@ class App:
             self.seek_by(-10000) if self.shift else self.prev()
         elif name == "aright":
             self.seek_by(10000) if self.shift else self.next()
+        elif name in ("aup", "adown") and self.screen == "nowplaying":
+            self.scroll_panel(-4 if name == "aup" else 4)
         elif name in ("aup", "adown"):
             self.move_sel(-1 if name == "aup" else 1)
         elif name == "layout":
             self.pad_mode = "library" if self.pad_mode == "cover" else "cover"
         elif name == "note":
             self.pad_set, self.pad_mode, self.pad_row = "playlists", "library", 0
+            if self.screen == "nowplaying":
+                self.go("playlists")
         elif name == "session":
             self.pad_set, self.pad_mode, self.pad_row = "albums", "library", 0
+            if self.screen == "nowplaying":
+                self.go("albums")
         elif name in ("octup", "octdown", "pagel", "pager"):
             step = {"octup": -1, "octdown": 1, "pagel": -6, "pager": 6}[name]
             rows = (len(self.pad_items()) + 7) // 8
@@ -424,6 +491,8 @@ class App:
             self.go("nowplaying" if self.screen == "setup" else "setup")
         elif name == "user":
             self.request_release = True
+        elif name == "undo" and self.screen == "nowplaying" and self.np_browse:
+            self.np_browse, self.np_off = None, None
         elif name == "undo" or (name == "low7" and self.history):
             self.back()
         elif name.startswith("low"):
@@ -447,8 +516,10 @@ class App:
                 self.cycle_repeat()
             elif i == 3 and t:
                 self.go("addto")
-            elif i in (4, 5) and t:
-                self.open_list(t, album=(i == 4))
+            elif i == 4 and t:
+                self.browse_album()
+            elif i == 5 and t:
+                self.open_list(t, album=False)
             elif i == 6:
                 self.toggle_mute()
             return
@@ -649,6 +720,10 @@ class App:
                 self.search_filter = c - 3
                 self._search_due = time.time()
             return
+        if r < 6 and self.screen == "nowplaying":
+            p = self.panel()
+            self.play_from_panel((p["start"] // 48) * 48 + r * 8 + c)
+            return
         if r < 6:
             items = self.pad_items()
             k = (self.pad_row + r) * 8 + c
@@ -687,6 +762,10 @@ class App:
                     self.next() if n > 0 else self.prev()
             elif name == "e7":
                 self.set_volume(self.state["volume"] + delta)
+            elif name in ("e4", "e5", "e6"):
+                n = self._ticks("panel", delta, 4)
+                if n:
+                    self.scroll_panel(n)
             return
         if scr == "devices":
             if name in ("e0", "e2", "e4", "e6"):
@@ -914,6 +993,29 @@ class App:
         self.update_pads()
         p.flush_palette()
 
+    def _song_pads(self):
+        """Now Playing: one pad per song of the side panel's list, 8 per row. The 4 songs shown on the
+        screen are bright, the playing one is green, the rest dim."""
+        p, st = self.push, self.state
+        pn = self.panel()
+        tracks, start = pn["tracks"], pn["start"]
+        base = (start // 48) * 48
+        t = st.get("track")
+        col = self.item_color(t) if t and t.get("image") else (90, 90, 90)
+        bright = led_rgb(tuple(max(60, c) for c in col), 1.3)
+        dim = tuple(max(3, c // 6) for c in led_rgb(col))
+        for r in range(6):
+            for c in range(8):
+                k = base + r * 8 + c
+                if k >= len(tracks):
+                    p.pad_rgb(r, c, (0, 0, 0))
+                elif k == pn["cur"]:
+                    p.pad_rgb(r, c, PAL_FIXED[103])
+                elif start <= k < start + 4:
+                    p.pad_rgb(r, c, bright)
+                else:
+                    p.pad_rgb(r, c, dim)
+
     def update_pads(self):
         p, st = self.push, self.state
         if self.pad_mode == "cover":
@@ -923,7 +1025,9 @@ class App:
                 for c in range(8):
                     p.pad_rgb(r, c, led_rgb(img.getpixel((c, r))) if img else (20, 20, 20))
             return
-        for r in range(6):
+        if self.screen == "nowplaying":
+            self._song_pads()
+        for r in range(6 if self.screen != "nowplaying" else 0):
             for c in range(8):
                 if self.screen == "search":
                     bg, _ = render.key_colors(r, c, self.search_filter, led=True)
