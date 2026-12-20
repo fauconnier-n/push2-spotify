@@ -101,11 +101,13 @@ def render(app):
         return img
     top = app.top_labels()
     label_row(d, 0, top)
-    body = {"nowplaying": _now, "playlists": _tiles, "albums": _tiles, "addto": _tiles, "liked": _songs,
-            "queue": _songs, "list": _songs, "devices": _devices, "search": _search, "setup": _setup}[scr]
+    body = {"nowplaying": _now, "playlists": _tiles, "albums": _tiles, "addto": _tiles, "artist": _tiles,
+            "liked": _songs, "queue": _songs, "list": _songs, "devices": _devices, "search": _search,
+            "setup": _setup}[scr]
     body(img, d, app)
-    tabs = [(n, "on" if k == scr or (k == "playlists" and scr == "addto") else "dim") if n else ("", None)
-            for k, n in app.TABS]
+    tabs = [(n, "on" if k == scr else "dim") if n else ("", None) for k, n in app.TABS]
+    title = app.page_title()
+    tabs[7] = (title, "on") if title else (("Back", "dim") if app.history else ("", None))
     label_row(d, H - 22, tabs)
     if app.toast and app.toast[1] > time.time():
         f = font(14, "semibold")

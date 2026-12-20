@@ -277,6 +277,12 @@ def cmd_preview(args):
     shot("goto_album")
     app.go("addto")
     shot("addto")
+    art = {"kind": "artist", "id": "Nova Lines", "name": "Nova Lines", "image": "fake:artist:Nova Lines"}
+    app.open_artist(art)
+    time.sleep(0.5)
+    shot("artist")
+    app.back()
+    shot("after_back")
     app.go("nowplaying")
     app.pad_mode = "cover"
     shot("cover_mode")

@@ -53,6 +53,10 @@ Log: `data\push2spotify.log`. Settings and scene pins: `data\config.json`.
   Repeat, Mute. Master encoder and touch strip = volume. Swing encoder = fine seek. Now Playing: encoder 1 seeks,
   encoder 2 skips, encoder 8 = volume. Lists: encoders scroll, touching one highlights the item above it,
   Up/Down move the highlight, Select plays it, Duplicate queues it.
+- **Undo** = back to the previous screen (the 8th button under the screen too; it shows the page name).
+- **Artist page** (Go to artist on Now Playing, or an artist in Search): a Songs tile, then albums, then
+  singles/EPs, newest first. The button above an album opens its songs (Shift + button plays the whole album);
+  playing a song from an album page plays the album from that song.
 - **Scene buttons**: 8 pins. Shift + scene pins what is playing; press plays it.
 - **Add Track**: add the playing song to one of your playlists. **Setup**: pad and screen brightness.
 - **User**: hand the Push back now (Spotify mode stays off until Spotify is restarted).

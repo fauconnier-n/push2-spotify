@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 # palette indices from push2.PAL_FIXED
 C_OFF, C_DIM, C_WHITE, C_GREEN, C_RED, C_AMBER = 0, 101, 102, 103, 104, 105
 REPEAT_CYCLE = ["off", "context", "track"]
-LIST_SCREENS = ("playlists", "albums", "liked", "queue", "list", "addto")
+LIST_SCREENS = ("playlists", "albums", "liked", "queue", "list", "addto", "artist")
 
 
 def led_rgb(rgb, gamma=1.6):
@@ -81,7 +81,9 @@ class App:
 
         self.state = empty_state()
         self.queue_items, self.playlists, self.albums, self.liked, self.devices = [], [], [], [], []
-        self.list_items, self.list_title = [], ""
+        self.list_items, self.list_title, self.list_ctx = [], "", None
+        self.artist, self.artist_items = None, []
+        self.history = []  # previous screens, for Undo = back
         self.screen = "nowplaying"
         self.offsets = collections.defaultdict(int)
         self.sel = collections.defaultdict(int)
@@ -215,6 +217,8 @@ class App:
             return ([t] if t else []) + self.queue_items
         if scr == "list":
             return self.list_items
+        if scr == "artist":
+            return self.artist_items
         if scr == "addto":
             return [p for p in self.playlists if p.get("mine")]
         return []
@@ -263,6 +267,8 @@ class App:
         for i in range(8):
             if off + i >= len(items):
                 out.append(("", None))
+            elif scr == "artist":
+                out.append(("Songs" if items[off + i]["kind"] == "artist_songs" else "Open", None))
             elif scr == "queue" and off + i == 0:
                 out.append(("Now", "on"))
             else:
@@ -304,7 +310,27 @@ class App:
         elif kind == "strip":
             self.set_volume(round(ev[1] * 100))
 
-    def go(self, scr):
+    def page_title(self):
+        """Shown in the 8th slot under the screen for pages that are not tabs."""
+        return {"artist": (self.artist or {}).get("name", "Artist"), "list": self.list_title,
+                "addto": "Add to playlist", "setup": "Setup"}.get(self.screen, "")
+
+    def _snapshot(self):
+        s = self.screen
+        return (s, self.list_items, self.list_title, self.list_ctx, self.artist, self.artist_items,
+                self.offsets[s], self.sel[s])
+
+    def back(self):
+        if not self.history:
+            return
+        (s, self.list_items, self.list_title, self.list_ctx, self.artist, self.artist_items,
+         off, sel) = self.history.pop()
+        self.screen = s
+        self.offsets[s], self.sel[s] = off, sel
+
+    def go(self, scr, remember=True):
+        if remember and scr != self.screen:
+            self.history = (self.history + [self._snapshot()])[-20:]
         self.screen = scr
         if scr == "liked" and not self.liked:
             self.jobs.add(self._load_liked)
@@ -380,6 +406,8 @@ class App:
             self.go("nowplaying" if self.screen == "setup" else "setup")
         elif name == "user":
             self.request_release = True
+        elif name == "undo" or (name == "low7" and self.history):
+            self.back()
         elif name.startswith("low"):
             k = self.TABS[int(name[3:])][0]
             if k:
@@ -450,6 +478,18 @@ class App:
             self.go("nowplaying")
         elif scr in ("playlists", "albums"):
             self.play_context(it)
+        elif scr == "artist":
+            if it["kind"] == "artist_songs":
+                self.open_tracks(self.artist["name"], lambda: self.b.artist_tracks({"artist": self.artist["name"]}))
+            elif self.shift:
+                self.play_context(it)
+            else:
+                self.open_tracks(it["name"], lambda: self.b.context_tracks(it), ctx=it)
+        elif scr == "list" and self.list_ctx:
+            ctx = self.list_ctx
+            self.act(lambda: self.b.play_context(ctx, offset_uri=it["uri"]))
+            self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True,
+                              context_name=ctx["name"], context_uri=ctx["uri"])
         elif scr == "queue":
             if k > 0:
                 self.act(lambda: self.b.skip_to(k))
@@ -467,10 +507,7 @@ class App:
             self._select_used = True
             return self.enqueue(it)
         if it["kind"] == "artist":
-            self.list_items, self.list_title = [], it["name"]
-            self.go("list")
-            self.offsets["list"] = self.sel["list"] = 0
-            self.jobs.add(lambda: setattr(self, "list_items", self.b.context_tracks(it)))
+            self.open_artist(it)
         elif it["kind"] == "track":
             self.act(lambda: self.b.play_tracks([it], 0, it["name"]))
             self.state = dict(self.state, track=it, progress_ms=0, ts=time.time(), is_playing=True,
@@ -480,12 +517,47 @@ class App:
             self.play_context(it)
 
     def open_list(self, t, album):
-        self.list_items = []
-        self.list_title = t["album"] if album else t["artist"]
+        """Go to album / go to artist from the song that is playing."""
+        if not album:
+            return self.open_artist({"kind": "artist", "id": t.get("artist_id"), "name": t["artist"]})
+        ctx = None
+        if t.get("album_id"):
+            prefix = "fake:album:" if t["uri"].startswith("fake:") else "spotify:album:"
+            ctx = {"kind": "album", "uri": prefix + t["album_id"], "id": t["album_id"], "name": t["album"],
+                   "image": t.get("image")}
+        self.open_tracks(t["album"], lambda: self.b.album_tracks(t), ctx=ctx)
+
+    def open_tracks(self, title, loader, ctx=None):
+        """A page of songs. With ctx (an album), playing a song plays the album from that song."""
         self.go("list")
+        self.list_items, self.list_title, self.list_ctx = [], title, ctx
         self.offsets["list"] = self.sel["list"] = 0
-        fn = self.b.album_tracks if album else self.b.artist_tracks
-        self.jobs.add(lambda: setattr(self, "list_items", fn(t)))
+
+        def job():
+            items = loader()
+            if self.list_title == title:
+                self.list_items = items
+        self.jobs.add(job)
+
+    def open_artist(self, artist):
+        """Artist page: a Songs tile, then albums, then singles and EPs."""
+        self.go("artist")
+        self.artist = artist
+        songs = {"kind": "artist_songs", "uri": "songs:" + artist["name"], "name": "Songs",
+                 "sub": artist["name"], "image": artist.get("image")}
+        self.artist_items = [songs]
+        self.offsets["artist"] = self.sel["artist"] = 0
+
+        def job():
+            a = artist
+            if not a.get("id"):
+                return
+            items = self.b.artist_albums(a)
+            if self.artist is a:
+                self.artist_items = [songs] + items
+                for x in items:
+                    self.want_image(x.get("image"))
+        self.jobs.add(job)
 
     def play_context(self, it):
         self.act(lambda: self.b.play_context(it))
@@ -802,12 +874,16 @@ class App:
         white("octdown", False, lib and self.pad_row < rows - 6)
         white("pagel", False, lib and self.pad_row > 0)
         white("pager", False, lib and self.pad_row < rows - 6)
-        for n in ("tap", "metro", "undo", "solo", "stop", "convert", "double", "quantize", "new", "fixed",
+        white("undo", False, bool(self.history))
+        for n in ("tap", "metro", "solo", "stop", "convert", "double", "quantize", "new", "fixed",
                   "automate", "adddev", "master", "scale"):
             p.button_led(n, 0, 0)
         # tabs and upper row
         for i, (k, _) in enumerate(self.TABS):
-            rgb(f"low{i}", (C_WHITE if k == scr or (k == "playlists" and scr == "addto") else C_DIM) if k else C_OFF)
+            if not k:
+                rgb(f"low{i}", C_WHITE if self.page_title() else (C_DIM if self.history else C_OFF))
+            else:
+                rgb(f"low{i}", C_WHITE if k == scr else C_DIM)
         style_idx = {None: C_DIM, "dim": C_DIM, "on": C_WHITE, "green": C_GREEN, "red": C_RED, "amber": C_AMBER}
         for i, (text, style) in enumerate(self.top_labels()):
             rgb(f"up{i}", style_idx[style] if text else C_OFF)

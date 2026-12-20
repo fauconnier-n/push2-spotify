@@ -246,6 +246,13 @@ class FakeBackend:
     def artist_tracks(self, track):
         return [t for t in self.tracks if t["artist"] == track["artist"]][:10]
 
+    def artist_albums(self, artist):
+        out = [dict(a, sub=f"Album · {2010 + i}") for i, a in enumerate(self.albums) if a["sub"] == artist["name"]]
+        out += [{"kind": "album", "uri": f"fake:album:{artist['name']} EP {i}", "id": f"{artist['name']} EP {i}",
+                 "name": f"{w} EP", "sub": f"Single/EP · {2015 + i}", "image": f"fake:album:{artist['name']}{i}"}
+                for i, w in enumerate(["Paper", "Static", "Harbor", "Neon"])]
+        return out
+
     def album_tracks(self, track):
         return [t for t in self.tracks if t["album"] == track["album"]][:12]
 
@@ -514,6 +521,24 @@ class SpotifyBackend:
         name = track.get("artist") or ""
         r = self._call(self.c.search, f'artist:"{name}"', ["track"], 10) or {}
         return [_track(t) for t in (r.get("tracks") or {}).get("items", []) if t]
+
+    def artist_albums(self, artist):
+        """Albums first, then singles and EPs (Spotify files EPs as singles). Newest first in each group."""
+        out = []
+        for group, label in (("album", "Album"), ("single", "Single/EP")):
+            offset = 0
+            while offset < 50:  # dev-mode apps get at most 10 per page
+                page = self._call(self.c.req, "GET", f"/artists/{artist['id']}/albums",
+                                  {"include_groups": group, "limit": 10, "offset": offset}) or {}
+                for a in page.get("items", []):
+                    year = (a.get("release_date") or "")[:4]
+                    out.append({"kind": "album", "uri": a["uri"], "id": a["id"], "name": a["name"],
+                                "sub": f"{label} · {year}" if year else label, "image": _img(a.get("images"))})
+                    self._ctx_names[a["uri"]] = a["name"]
+                if not page.get("next"):
+                    break
+                offset += 10
+        return out
 
     def context_tracks(self, ctx):
         if ctx["kind"] == "album":
