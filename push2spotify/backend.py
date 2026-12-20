@@ -36,6 +36,7 @@ class ImageCache:
         self.folder = folder
         self.folder.mkdir(parents=True, exist_ok=True)
         self.mem: dict = {}
+        self.failed: dict = {}
         self.lock = threading.Lock()
 
     def get(self, url: str | None, size: int):
@@ -80,8 +81,9 @@ class ImageCache:
         if not url or url.startswith("fake:"):
             return
         p = self._path(url)
-        if p.exists():
+        if p.exists() or self.failed.get(url, 0) > time.time():
             return
+        self.failed[url] = time.time() + 300  # don't retry a failing image for 5 minutes
         try:
             r = requests.get(url, timeout=10)
             r.raise_for_status()
@@ -90,7 +92,8 @@ class ImageCache:
             log.warning("image fetch failed %s: %s", url, e)
 
     def has(self, url):
-        return bool(url) and (url.startswith("fake:") or self._path(url).exists())
+        return bool(url) and (url.startswith("fake:") or self._path(url).exists()
+                              or self.failed.get(url, 0) > time.time())
 
 
 def avg_color(img, boost=True):
