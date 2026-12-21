@@ -1,0 +1,71 @@
+# Builds the Windows app and installer, checks that both work, and on a version tag (v1.2.3) publishes a
+# GitHub release with the installer. Other pushes, pull requests and manual runs keep it as a build artifact.
+name: Build Windows installer
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Check the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = python -c "import push2spotify; print(push2spotify.__version__)"
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} but push2spotify.__version__ is $v" }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Build app and installer (includes the app's self-test)
+        shell: pwsh
+        run: ./scripts/build.ps1
+
+      - name: Install silently, self-test the installed app, uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem dist\Push2Spotify-Setup-*.exe | Select-Object -First 1
+          Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\Push 2 Spotify mode"
+          $p = Start-Process "$app\Push2Spotify.exe" -ArgumentList "--selftest", "`"$env:RUNNER_TEMP\installed.txt`"" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\installed.txt"
+          if ($p.ExitCode -ne 0) { throw "Installed app failed its self-test" }
+          $run = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name Push2Spotify -ErrorAction SilentlyContinue
+          if (-not $run) { throw "Start with Windows entry missing" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
+          Start-Sleep 3
+          if (Test-Path "$app\Push2Spotify.exe") { throw "Uninstall left the app behind" }
+          if (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name Push2Spotify -ErrorAction SilentlyContinue) { throw "Uninstall left the Run entry" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Push2Spotify-Setup
+          path: dist/Push2Spotify-Setup-*.exe
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Push2Spotify-Setup-*.exe
+          generate_release_notes: true

@@ -110,40 +110,31 @@
 
 <main class="wrap doc">
   <h2 id="setup">Set up the real thing</h2>
-  <p>The app is a small Python program for <strong>Windows</strong> that runs in the background. It watches for Spotify and Ableton Live:
+  <p>The app is a small tray program for <strong>Windows</strong>. It watches for Spotify and Ableton Live:
     when Spotify runs and Live does not, it takes the Push; when Live starts, it lets go within about half a second so Live gets it as usual.</p>
 
   <h3>What you need</h3>
   <ul>
     <li>An Ableton Push 2 on USB, with Ableton's driver (installed with Live). Live does not need to be installed for Spotify mode, only the driver.</li>
-    <li>Windows 10 or 11, <a href="https://www.python.org/downloads/" target="_blank" rel="noopener">Python 3.12</a> and <a href="https://git-scm.com/" target="_blank" rel="noopener">Git</a>.</li>
-    <li>Spotify Premium (Spotify only allows playback control for Premium accounts).</li>
+    <li>Windows 10 or 11 (64-bit).</li>
+    <li>Spotify Premium (Spotify only allows developer apps on Premium accounts).</li>
   </ul>
 
-  <h3>1. Get the code</h3>
-<pre><code>git clone https://github.com/fauconnier-n/push2-spotify.git
-cd push2-spotify
-py -3.12 -m venv .venv
-.venv\Scripts\pip install -r requirements.txt</code></pre>
+  <h3>1. Install</h3>
+  <p>Download <strong>Push2Spotify-Setup</strong> from the <a href="https://github.com/fauconnier-n/push2-spotify/releases/latest" target="_blank" rel="noopener">latest release</a>
+    and run it (no admin rights needed). It isn't code-signed yet, so Windows may say "Windows protected your PC": click <em>More info</em>, then <em>Run anyway</em>.</p>
 
-  <h3 id="spotify-app">2. Create your Spotify app</h3>
-  <ol>
-    <li>Go to the <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">Spotify developer dashboard</a> and log in.</li>
-    <li><em>Create app</em>. Any name and description. Pick <strong>Web API</strong>.</li>
-    <li>Redirect URIs: add <code>http://127.0.0.1:8888/callback</code> (exactly this) for the Push app. To use this web page as well, also add
-      <code class="redir"></code>.</li>
-    <li>Save, then copy the <strong>Client ID</strong> from the app's settings. No client secret is needed: login uses PKCE.</li>
-    <li>New apps run in Development mode: under <em>User Management</em>, add the Spotify account (name and email) that will use it. Up to 5 people.</li>
-  </ol>
+  <h3 id="spotify-app">2. Follow the setup page</h3>
+  <p>When the install finishes, the app opens its setup page in your browser. You can try demo mode first, then it walks you through creating
+    your own Spotify developer app with Copy buttons for each field, picks the <strong>Client ID</strong> up from your clipboard, and logs you in.
+    Each person uses their own Spotify app, so Spotify's limit of 5 users per developer app never gets in the way.</p>
+  <p>To use this web page with your Spotify as well, add <code class="redir"></code> as a second redirect URI in the same Spotify app.</p>
 
-  <h3>3. Log in and start</h3>
-<pre><code>.venv\Scripts\python.exe -m push2spotify setup &lt;CLIENT_ID&gt;
-.venv\Scripts\python.exe -m push2spotify run</code></pre>
-  <p>A browser opens for the Spotify login; the token is saved in <code>data\token.json</code> (never commit it). Open Spotify, and the Push switches to
-    Spotify mode a few seconds later. To start the helper at every Windows login (no console window):</p>
-<pre><code>powershell -ExecutionPolicy Bypass -File scripts\install_autostart.ps1          # remove with -Remove</code></pre>
-  <p>No Push at hand? <code>run --demo</code> uses the built-in fake player, and <code>preview --out preview</code> renders every screen to PNG.
-    Log: <code>data\push2spotify.log</code>. Settings and scene pins: <code>data\config.json</code>.</p>
+  <h3>3. Play</h3>
+  <p>Open Spotify, and the Push switches to Spotify mode a few seconds later. The app lives in the tray next to the clock: right-click it for
+    status, demo mode, Start with Windows and Spotify settings. Settings and the log are in <code>%APPDATA%\Push2Spotify</code>.</p>
+  <p>Prefer running from the source? The <a href="https://github.com/fauconnier-n/push2-spotify#running-from-the-source" target="_blank" rel="noopener">README</a>
+    has the commands.</p>
 
   <h3>Controls</h3>
   <table>

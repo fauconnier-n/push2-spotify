@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import secrets
+import sys
 import threading
 import time
 import urllib.parse
@@ -61,21 +62,19 @@ class SpotifyAuth:
     def logged_in(self):
         return bool(self.token and self.token.get("refresh_token"))
 
+    def begin_login(self) -> "PendingLogin":
+        """Starts a PKCE login. Open .url in a browser; Spotify redirects to REDIRECT_URI with ?code&state."""
+        return PendingLogin(self)
+
     def login_interactive(self, timeout=300):
         """Opens the browser for consent and catches the redirect on 127.0.0.1:8888."""
-        verifier = base64.urlsafe_b64encode(secrets.token_bytes(64)).rstrip(b"=").decode()
-        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-        state = secrets.token_urlsafe(16)
-        params = {
-            "client_id": self.client_id, "response_type": "code", "redirect_uri": REDIRECT_URI,
-            "code_challenge_method": "S256", "code_challenge": challenge, "scope": SCOPES, "state": state,
-        }
+        pending = self.begin_login()
         result = {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):  # noqa: N802
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                if q.get("state", [None])[0] == state:
+                if q.get("state", [None])[0] == pending.state:
                     result["code"] = q.get("code", [None])[0]
                     result["error"] = q.get("error", [None])[0]
                 ok = bool(result.get("code"))
@@ -90,24 +89,15 @@ class SpotifyAuth:
 
         srv = http.server.HTTPServer(("127.0.0.1", 8888), Handler)
         srv.timeout = 1
-        url = AUTH_URL + "?" + urllib.parse.urlencode(params)
-        print("Opening the Spotify login page. If no browser opens, visit:\n" + url, flush=True)
-        webbrowser.open(url)
+        print("Opening the Spotify login page. If no browser opens, visit:\n" + pending.url, flush=True)
+        webbrowser.open(pending.url)
         t0 = time.time()
         while "code" not in result and "error" not in result and time.time() - t0 < timeout:
             srv.handle_request()
         srv.server_close()
         if not result.get("code"):
             raise RuntimeError(f"Spotify login failed: {result.get('error') or 'timeout'}")
-        r = requests.post(TOKEN_URL, data={
-            "grant_type": "authorization_code", "code": result["code"], "redirect_uri": REDIRECT_URI,
-            "client_id": self.client_id, "code_verifier": verifier,
-        }, timeout=15)
-        if r.status_code != 200:
-            raise RuntimeError(f"Token exchange failed: {r.status_code} {r.text}")
-        self.token = r.json()
-        self.token["expires_at"] = time.time() + self.token["expires_in"] - 60
-        self._save()
+        pending.finish(result["code"])
 
     def access_token(self):
         if not self.token:
@@ -125,6 +115,32 @@ class SpotifyAuth:
             self.token = new
             self._save()
         return self.token["access_token"]
+
+
+class PendingLogin:
+    """One PKCE login attempt: the browser URL, and finish(code) to swap the code for a token."""
+
+    def __init__(self, auth: SpotifyAuth):
+        self.auth = auth
+        self.verifier = base64.urlsafe_b64encode(secrets.token_bytes(64)).rstrip(b"=").decode()
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(self.verifier.encode()).digest()).rstrip(b"=").decode()
+        self.state = secrets.token_urlsafe(16)
+        self.url = AUTH_URL + "?" + urllib.parse.urlencode({
+            "client_id": auth.client_id, "response_type": "code", "redirect_uri": REDIRECT_URI,
+            "code_challenge_method": "S256", "code_challenge": challenge, "scope": SCOPES, "state": self.state,
+        })
+
+    def finish(self, code: str):
+        r = requests.post(TOKEN_URL, data={
+            "grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT_URI,
+            "client_id": self.auth.client_id, "code_verifier": self.verifier,
+        }, timeout=15)
+        if r.status_code != 200:
+            raise SpotifyError(r.status_code, r.text)
+        token = r.json()
+        token["expires_at"] = time.time() + token["expires_in"] - 60
+        self.auth.token = token
+        self.auth._save()
 
 
 class SpotifyClient:
@@ -253,4 +269,9 @@ def save_config(path: Path, cfg: dict):
 
 
 def default_data_dir() -> Path:
-    return Path(os.environ.get("PUSH2SPOTIFY_HOME", Path(__file__).resolve().parent.parent / "data"))
+    """PUSH2SPOTIFY_HOME if set; %APPDATA%\\Push2Spotify for the installed app; else data\\ next to the code."""
+    if os.environ.get("PUSH2SPOTIFY_HOME"):
+        return Path(os.environ["PUSH2SPOTIFY_HOME"])
+    if getattr(sys, "frozen", False):
+        return Path(os.environ.get("APPDATA") or Path.home()) / "Push2Spotify"
+    return Path(__file__).resolve().parent.parent / "data"

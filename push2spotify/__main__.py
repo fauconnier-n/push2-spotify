@@ -4,6 +4,7 @@
   python -m push2spotify login               log in again
   python -m push2spotify run [--demo]        the helper: takes the Push when Spotify runs and Live does not
   python -m push2spotify preview [--out DIR] render every screen to PNG with the demo player (no Push needed)
+  python -m push2spotify tray                the tray app with the setup page (what the installer runs)
 """
 from __future__ import annotations
 
@@ -38,6 +39,14 @@ def setup_logging(data: Path, console=True):
 
 class ProcessWatch:
     """Polls the process list in a thread: is Live running, is Spotify running."""
+    _shared = None
+
+    @classmethod
+    def shared(cls):
+        """One watcher per process, reused when the tray app restarts the helper."""
+        if cls._shared is None:
+            cls._shared = cls()
+        return cls._shared
 
     def __init__(self):
         self.live = False
@@ -90,8 +99,9 @@ def _hotkey_thread(on_press):
     threading.Thread(target=run, name="hotkey", daemon=True).start()
 
 
-def _resume_listener(lock, on_resume):
-    """`python -m push2spotify resume` connects to the single-instance port and sends b"resume"."""
+def _resume_listener(lock, on_command):
+    """Other copies connect to the single-instance port and send a command: b"resume" (`python -m push2spotify
+    resume`) or b"show" (the tray app started a second time: show the setup page)."""
     lock.listen(2)
 
     def run():
@@ -100,8 +110,7 @@ def _resume_listener(lock, on_resume):
                 c, _ = lock.accept()
                 with c:
                     c.settimeout(1.0)
-                    if c.recv(16).strip() == b"resume":
-                        on_resume()
+                    on_command(c.recv(16).strip())
             except OSError:
                 time.sleep(0.5)
     threading.Thread(target=run, name="resume", daemon=True).start()
@@ -116,138 +125,193 @@ def cmd_resume(args):
         print("The helper is not running. Start it with: pythonw -m push2spotify run --quiet")
 
 
-def cmd_run(args):
-    from .push2 import Push2Device
+STATUS_TEXT = {
+    "starting": "Starting",
+    "waiting": "Waiting for Spotify to open",
+    "active": "Spotify mode is on the Push",
+    "live": "Ableton Live has the Push",
+    "paused": "Paused (Ctrl+Alt+P brings it back)",
+    "nopush": "Push 2 not found (plugged in and on?)",
+    "stopped": "Stopped",
+}
 
-    data = default_data_dir()
-    setup_logging(data, console=not args.quiet)
+
+class Helper:
+    """The handover loop: takes the Push when Spotify runs and Live does not, gives it back when Live starts.
+    run() blocks until stop() is called (or Ctrl+C); status is one of STATUS_TEXT's keys."""
+
+    def __init__(self, backend, data: Path, cfg: dict, cfg_path: Path, demo=False):
+        self.backend = backend
+        self.data, self.cfg, self.cfg_path, self.demo = data, cfg, cfg_path, demo
+        self.status = "starting"
+        self.resume_flag = threading.Event()
+        self._stop = threading.Event()
+
+    def stop(self):
+        self._stop.set()
+
+    def resume(self):
+        self.resume_flag.set()
+
+    def run(self):
+        from .push2 import Push2Device
+
+        cfg, cfg_path = self.cfg, self.cfg_path
+        app = App(self.backend, ImageCache(self.data / "covers"), cfg, lambda: save_config(cfg_path, cfg))
+        watch = ProcessWatch.shared()
+        watch.ready.wait(5)
+        log.info("Started (%s). Watching for Spotify and Ableton Live.", self.backend.name)
+
+        push = None
+        paused = False           # User button: hands the Push back until Spotify restarts
+        live_seen = False        # to show "Spotify mode is back" after Live closes
+        next_try = 0.0
+        next_check = 0.0         # next time we look for the Push MIDI port while we own it
+        leaving = None           # (deadline, reason) while showing a goodbye message
+        resume_flag = self.resume_flag
+        demo = self.demo
+
+        def release():
+            nonlocal push
+            app.detach()
+            if push:
+                push.close()
+                push = None
+            log.info("Released the Push")
+
+        def tick():
+            nonlocal push, paused, live_seen, next_try, next_check, leaving
+            live, spot = watch.live, watch.spotify or demo
+            if live:
+                live_seen = True
+            if not spot:
+                paused = False
+            if resume_flag.is_set():
+                resume_flag.clear()
+                if paused:
+                    log.info("Resumed (hotkey or resume command)")
+                paused = False
+            want = spot and not live and not paused
+            now = time.time()
+            if push and not leaving and want:
+                self.status = "active"
+            elif live:
+                self.status = "live"
+            elif paused:
+                self.status = "paused"
+            elif not spot:
+                self.status = "waiting"
+            elif not push:
+                self.status = "nopush"
+
+            if push and leaving:
+                if now >= leaving[0] or (live and leaving[1] != "live"):
+                    leaving = None
+                    release()
+                else:
+                    app.step()
+            elif push and not want:
+                if live:
+                    app.message = ("Ableton Live has the Push", "Spotify mode is paused. It comes back on its own when Live closes.", (255, 255, 255))
+                    leaving = (now + 0.6, "live")
+                elif paused:
+                    app.message = ("Spotify mode paused", "Press Ctrl+Alt+P on the PC (or restart Spotify) to bring it back.", (140, 140, 140))
+                    leaving = (now + 2.0, "paused")
+                else:
+                    app.message = ("Push is idle", "Spotify mode starts when Spotify opens. Ableton Live takes over whenever it opens.", (140, 140, 140))
+                    leaving = (now + 2.5, "idle")
+                app.step()
+            elif push:
+                if app.request_release:
+                    paused = True
+                    app.request_release = False
+                    return 0
+                if push.broken or (now >= next_check and not Push2Device.available()):
+                    log.info("Push switched off or unplugged")
+                    try:
+                        app.detach()
+                        push.close(blank=False)
+                    except Exception:  # noqa: BLE001
+                        log.exception("close after disconnect")
+                    push = None
+                    next_try = now + 3.0
+                    return 0
+                if now >= next_check:
+                    next_check = now + 1.0
+                if app.message and now >= getattr(app, "_msg_until", 0):
+                    app.message = None
+                app.step()
+            elif want and now >= next_try and Push2Device.available():
+                try:
+                    dev = Push2Device()
+                    dev.open()
+                    push = dev
+                    app.attach(push)
+                    log.info("Took the Push")
+                    if live_seen:
+                        app.message = ("Spotify mode is back", "Live closed and Spotify is still running, so the Push switched back.", (43, 217, 138))
+                        app._msg_until = now + 2.0
+                        live_seen = False
+                    else:
+                        app.message = None
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Could not take the Push yet: %s", e)
+                    try:
+                        dev.close(blank=False)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    next_try = now + 2.0
+            return 0.02 if push else 0.2
+
+        try:
+            while not self._stop.is_set():
+                try:
+                    time.sleep(tick())
+                except Exception:  # noqa: BLE001  never let the helper die
+                    log.exception("main loop error")
+                    try:
+                        app.detach()
+                        if push:
+                            push.close(blank=False)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    push = None
+                    leaving = None
+                    next_try = time.time() + 3.0
+                    time.sleep(1.0)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if push:
+                release()
+            self.status = "stopped"
+            log.info("Stopped (%s)", self.backend.name)
+
+
+def take_lock():
+    """Single instance: the first copy binds LOCK_PORT. Returns the socket, or None if another copy runs."""
     try:
         lock = socket.socket()
         lock.bind(("127.0.0.1", LOCK_PORT))
+        return lock
     except OSError:
+        return None
+
+
+def cmd_run(args):
+    data = default_data_dir()
+    setup_logging(data, console=not args.quiet)
+    lock = take_lock()
+    if lock is None:
         log.info("Already running, exiting.")
         return
     cfg_path = data / "config.json"
     cfg = load_config(cfg_path)
     backend = make_backend(args, data, cfg)
-    app = App(backend, ImageCache(data / "covers"), cfg, lambda: save_config(cfg_path, cfg))
-    watch = ProcessWatch()
-    watch.ready.wait(5)
-    log.info("Started (%s). Watching for Spotify and Ableton Live.", backend.name)
-
-    push = None
-    paused = False           # User button: hands the Push back until Spotify restarts
-    live_seen = False        # to show "Spotify mode is back" after Live closes
-    next_try = 0.0
-    next_check = 0.0         # next time we look for the Push MIDI port while we own it
-    leaving = None           # (deadline, reason) while showing a goodbye message
-    resume_flag = threading.Event()
-    _resume_listener(lock, resume_flag.set)
-    _hotkey_thread(resume_flag.set)
-
-    def release():
-        nonlocal push
-        app.detach()
-        if push:
-            push.close()
-            push = None
-        log.info("Released the Push")
-
-    def tick():
-        nonlocal push, paused, live_seen, next_try, next_check, leaving
-        live, spot = watch.live, watch.spotify or args.demo
-        if live:
-            live_seen = True
-        if not spot:
-            paused = False
-        if resume_flag.is_set():
-            resume_flag.clear()
-            if paused:
-                log.info("Resumed (hotkey or resume command)")
-            paused = False
-        want = spot and not live and not paused
-        now = time.time()
-
-        if push and leaving:
-            if now >= leaving[0] or (live and leaving[1] != "live"):
-                leaving = None
-                release()
-            else:
-                app.step()
-        elif push and not want:
-            if live:
-                app.message = ("Ableton Live has the Push", "Spotify mode is paused. It comes back on its own when Live closes.", (255, 255, 255))
-                leaving = (now + 0.6, "live")
-            elif paused:
-                app.message = ("Spotify mode paused", "Press Ctrl+Alt+P on the PC (or restart Spotify) to bring it back.", (140, 140, 140))
-                leaving = (now + 2.0, "paused")
-            else:
-                app.message = ("Push is idle", "Spotify mode starts when Spotify opens. Ableton Live takes over whenever it opens.", (140, 140, 140))
-                leaving = (now + 2.5, "idle")
-            app.step()
-        elif push:
-            if app.request_release:
-                paused = True
-                app.request_release = False
-                return 0
-            if push.broken or (now >= next_check and not Push2Device.available()):
-                log.info("Push switched off or unplugged")
-                try:
-                    app.detach()
-                    push.close(blank=False)
-                except Exception:  # noqa: BLE001
-                    log.exception("close after disconnect")
-                push = None
-                next_try = now + 3.0
-                return 0
-            if now >= next_check:
-                next_check = now + 1.0
-            if app.message and now >= getattr(app, "_msg_until", 0):
-                app.message = None
-            app.step()
-        elif want and now >= next_try and Push2Device.available():
-            try:
-                dev = Push2Device()
-                dev.open()
-                push = dev
-                app.attach(push)
-                log.info("Took the Push")
-                if live_seen:
-                    app.message = ("Spotify mode is back", "Live closed and Spotify is still running, so the Push switched back.", (43, 217, 138))
-                    app._msg_until = now + 2.0
-                    live_seen = False
-                else:
-                    app.message = None
-            except Exception as e:  # noqa: BLE001
-                log.warning("Could not take the Push yet: %s", e)
-                try:
-                    dev.close(blank=False)
-                except Exception:  # noqa: BLE001
-                    pass
-                next_try = now + 2.0
-        return 0.02 if push else 0.2
-
-    try:
-        while True:
-            try:
-                time.sleep(tick())
-            except Exception:  # noqa: BLE001  never let the helper die
-                log.exception("main loop error")
-                try:
-                    app.detach()
-                    if push:
-                        push.close(blank=False)
-                except Exception:  # noqa: BLE001
-                    pass
-                push = None
-                leaving = None
-                next_try = time.time() + 3.0
-                time.sleep(1.0)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if push:
-            release()
+    helper = Helper(backend, data, cfg, cfg_path, demo=args.demo)
+    _resume_listener(lock, lambda cmd: helper.resume() if cmd == b"resume" else None)
+    _hotkey_thread(helper.resume)
+    helper.run()
 
 
 def cmd_setup(args):
@@ -360,7 +424,15 @@ def main():
     sub.add_parser("resume", help="bring Spotify mode back after the User button")
     p = sub.add_parser("preview")
     p.add_argument("--out", default="preview")
+    sub.add_parser("tray", help="the tray app with the setup page (what the installer runs)")
+    sub.add_parser("selftest", help="check the install has everything it needs (no Push or Spotify needed)")
     args = ap.parse_args()
+    if args.cmd == "tray":
+        from .tray import TrayApp
+        return TrayApp().run()
+    if args.cmd == "selftest":
+        from .selftest import main as selftest
+        sys.exit(selftest())
     {"run": cmd_run, "setup": cmd_setup, "login": cmd_login, "preview": cmd_preview, "resume": cmd_resume}[args.cmd](args)
 
 

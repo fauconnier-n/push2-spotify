@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Push 2 Spotify mode: setup</title>
+<style>
+:root { --bg: #0b0b0c; --panel: #161617; --line: #2a2a2c; --text: #f2f2f4; --muted: #b4b4ba; --green: #2BD98A; --blue: #5aa9ff; --red: #ff5a5f; }
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--text); font: 16px/1.55 "Segoe UI", system-ui, sans-serif; }
+body { margin: 0; }
+a { color: var(--blue); }
+.wrap { max-width: 760px; margin: 0 auto; padding: 32px 20px 60px; }
+.kicker { margin: 0 0 4px; color: var(--green); font-size: 13px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; }
+h1 { margin: 0 0 6px; font-size: 32px; line-height: 1.15; }
+.lede { margin: 0 0 18px; color: #d6d6da; }
+.status { display: inline-flex; gap: 8px; align-items: center; margin: 0 0 20px; padding: 6px 14px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); font-size: 14px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #888; }
+.dot.on { background: var(--green); }
+.card { margin: 0 0 16px; padding: 18px 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
+.card h2 { margin: 0 0 6px; font-size: 19px; display: flex; gap: 10px; align-items: center; }
+.num { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #2a2a2c; font-size: 14px; flex: none; }
+.card.done .num { background: var(--green); color: #052014; }
+.card.done .body { display: none; }
+.card.done h2::after { content: "Done"; margin-left: auto; color: var(--green); font-size: 14px; font-weight: 600; }
+.card.off { opacity: .45; pointer-events: none; }
+.pill { font: 600 15px inherit; font-family: inherit; min-height: 40px; padding: 8px 18px; border-radius: 20px; border: 1px solid #3a3a3d; background: #222224; color: #ececf0; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+.pill:hover { border-color: #6a6a70; }
+.pill.primary { background: var(--green); color: #052014; border-color: var(--green); }
+.pill:disabled { opacity: .5; cursor: default; }
+.mini { font: 600 12px inherit; font-family: inherit; padding: 3px 10px; border-radius: 10px; border: 1px solid #3a3a3d; background: #222224; color: #ececf0; cursor: pointer; }
+.fields { margin: 12px 0; padding: 0; list-style: none; }
+.fields li { display: grid; grid-template-columns: 150px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); }
+.fields li:first-child { border-top: 0; }
+.fields .k { color: var(--muted); font-size: 14px; }
+code { font: 14px Consolas, ui-monospace, monospace; background: #1c1c1e; padding: 2px 7px; border-radius: 5px; word-break: break-all; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.row input { flex: 1 1 300px; min-height: 40px; padding: 8px 14px; border-radius: 10px; border: 1px solid #3a3a3d; background: #0e0e0f; color: var(--text); font: 15px Consolas, ui-monospace, monospace; }
+.small { color: var(--muted); font-size: 14px; }
+.note { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; background: #1b1b1d; border: 1px solid var(--line); font-size: 14px; color: #d0d0d4; }
+.err { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; background: #2a0f10; border: 1px solid #6b1f22; color: #ffb3b5; }
+.ok { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; background: #0b2418; border: 1px solid #1f6b47; color: #9df0c6; }
+.watch { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+.watch::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: blink 1.4s infinite; }
+@keyframes blink { 50% { opacity: .2; } }
+.switch { display: flex; gap: 10px; align-items: center; cursor: pointer; }
+.switch input { width: 18px; height: 18px; accent-color: var(--green); }
+details summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-top: 12px; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="kicker">Push 2 Spotify mode</p>
+  <h1>Set up Spotify on your Push</h1>
+  <p class="lede">About three minutes, once. After that the Push switches to Spotify by itself whenever Spotify is open and Ableton Live is not.</p>
+  <div class="status"><span class="dot" id="dot"></span><span id="status">Connecting to the app…</span></div>
+
+  <!-- Done -->
+  <section class="card" id="cardDone" hidden>
+    <h2 style="color:var(--green)">You're all set</h2>
+    <p id="doneText"></p>
+    <label class="switch" id="autoRow"><input type="checkbox" id="autostart"> Start with Windows (recommended)</label>
+    <p class="small">You can close this page. The app lives in the tray next to the clock: right-click its icon for options.</p>
+    <details><summary>Use a different Spotify app or account</summary>
+      <p class="small">This forgets the Client ID and the login on this PC. You can then connect again.</p>
+      <button class="mini" id="reset" type="button">Disconnect</button>
+    </details>
+  </section>
+
+  <!-- Demo -->
+  <section class="card" id="cardDemo">
+    <h2><span class="num">★</span> Try it now with demo mode</h2>
+    <div class="body">
+      <p>See the Push light up with a pretend music library before connecting Spotify. Close Ableton Live first, because only one program can use the Push at a time.</p>
+      <div class="row"><button class="pill" id="demo" type="button">Start demo mode</button><span class="small" id="demoNote"></span></div>
+    </div>
+  </section>
+
+  <!-- Step 1 -->
+  <section class="card" id="card1">
+    <h2><span class="num">1</span> Create your Spotify app</h2>
+    <div class="body">
+      <p>Spotify only lets its own apps and your personal "developer app" control playback, so you make a free one for yourself. It needs <strong>Spotify Premium</strong>.</p>
+      <p><a class="pill primary" href="https://developer.spotify.com/dashboard/create" target="_blank" rel="noopener">Open the Spotify dashboard</a></p>
+      <p class="small">Log in with your Spotify account (accept the developer terms if asked), then fill in the form:</p>
+      <ul class="fields">
+        <li><span class="k">App name</span><code>Push 2 Spotify mode</code><button class="mini" data-copy="Push 2 Spotify mode" type="button">Copy</button></li>
+        <li><span class="k">App description</span><code>Spotify on my Ableton Push 2</code><button class="mini" data-copy="Spotify on my Ableton Push 2" type="button">Copy</button></li>
+        <li><span class="k">Redirect URIs</span><code id="redir">http://127.0.0.1:8888/callback</code><button class="mini" id="copyRedir" type="button">Copy</button></li>
+        <li><span class="k">APIs used</span><span>Tick <strong>Web API</strong></span><span></span></li>
+        <li><span class="k">Terms</span><span>Tick the box, then click <strong>Save</strong></span><span></span></li>
+      </ul>
+      <p class="small">Paste the redirect URI, then click <strong>Add</strong> next to it before saving.</p>
+      <p class="note">Already made a Spotify developer app before? Spotify allows only one per account. Open it, click <strong>Edit</strong>, add the redirect URI above, save, and continue with its Client ID.</p>
+    </div>
+  </section>
+
+  <!-- Step 2 -->
+  <section class="card" id="card2">
+    <h2><span class="num">2</span> Copy the Client ID</h2>
+    <div class="body">
+      <p>On your app's page in the dashboard, copy the <strong>Client ID</strong>. This page picks it up from the clipboard by itself, or you can paste it here.</p>
+      <form class="row" id="cidForm">
+        <input id="cid" placeholder="Client ID (32 characters)" autocomplete="off" spellcheck="false" aria-label="Client ID">
+        <button class="pill" type="submit">Save</button>
+      </form>
+      <p><span class="watch" id="watching">Watching the clipboard for a Client ID</span></p>
+      <p class="ok" id="picked" hidden></p>
+      <p class="err" id="cidErr" hidden></p>
+    </div>
+  </section>
+
+  <!-- Step 3 -->
+  <section class="card" id="card3">
+    <h2><span class="num">3</span> Log in with Spotify</h2>
+    <div class="body">
+      <p>Spotify asks you to allow the app to see and control your playback. Come back to this page afterwards.</p>
+      <p class="row"><a class="pill primary" id="login" href="#">Log in with Spotify</a><span class="small" id="loginNote"></span></p>
+      <p class="err" id="loginErr" hidden></p>
+      <details><summary>Spotify shows an error instead of a login page?</summary>
+        <ul class="small">
+          <li><strong>INVALID_CLIENT: Invalid redirect URI</strong>: in your app's settings, the redirect URI must be exactly <code>http://127.0.0.1:8888/callback</code>. Fix it, save, then click Log in again.</li>
+          <li><strong>INVALID_CLIENT: Invalid client</strong>: the Client ID is wrong. Copy it again in step 2.</li>
+          <li>Anything about <strong>Premium</strong>: Spotify only allows developer apps on Premium accounts.</li>
+        </ul>
+        <button class="mini" id="reenter" type="button">Enter a different Client ID</button>
+      </details>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let S = null, lastAuto = null, busy = false;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ("Error " + r.status));
+  return j;
+}
+
+function copy(text, btn) {
+  navigator.clipboard.writeText(text).then(() => {
+    const t = btn.textContent; btn.textContent = "Copied"; setTimeout(() => (btn.textContent = t), 1200);
+  });
+}
+document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", () => copy(b.dataset.copy, b)));
+$("copyRedir").addEventListener("click", (e) => copy($("redir").textContent, e.target));
+
+function showErr(el, msg) { el.textContent = msg || ""; el.hidden = !msg; }
+
+async function saveClientId(cid, auto) {
+  if (busy) return;
+  busy = true;
+  showErr($("cidErr"), "");
+  try {
+    await api("/api/client_id", { client_id: cid });
+    if (auto) { $("picked").textContent = "Picked up the Client ID from your clipboard."; $("picked").hidden = false; }
+    await refresh();
+  } catch (e) { showErr($("cidErr"), e.message); }
+  busy = false;
+}
+
+$("cidForm").addEventListener("submit", (e) => { e.preventDefault(); saveClientId($("cid").value, false); });
+
+$("login").addEventListener("click", async (e) => {
+  // Each login needs a fresh link (one-time code verifier). Open the tab now, inside the click, then point it.
+  e.preventDefault();
+  const w = window.open("about:blank", "_blank");
+  try {
+    const j = await api("/api/login", {});
+    if (w) w.location = j.auth_url; else location.href = j.auth_url;
+    $("loginNote").textContent = "Waiting for Spotify…";
+  } catch (err) { if (w) w.close(); showErr($("loginErr"), err.message); }
+});
+
+$("demo").addEventListener("click", async () => { try { render(await api("/api/demo", { on: !S.demo })); } catch (e) {} });
+$("autostart").addEventListener("change", async (e) => { try { render(await api("/api/autostart", { on: e.target.checked })); } catch (er) {} });
+$("reenter").addEventListener("click", () => $("reset").click());
+$("reset").addEventListener("click", async () => { try { lastAuto = null; $("cid").value = ""; $("picked").hidden = true; render(await api("/api/reset", {})); } catch (e) {} });
+
+function render(s) {
+  S = s;
+  const active = /on the Push/.test(s.status);
+  $("dot").className = "dot" + (active ? " on" : "");
+  $("status").textContent = (s.demo ? "Demo mode: " : "") + s.status;
+
+  $("demo").textContent = s.demo ? "Stop demo mode" : "Start demo mode";
+  $("demoNote").textContent = s.demo ? "Your Push should show the demo player now. If not, close Ableton Live and check the Push is on." : "";
+
+  const done = s.logged_in;
+  $("cardDone").hidden = !done;
+  $("doneText").textContent = "Connected to Spotify as " + (s.account || "your account") + ". Open Spotify, close Ableton Live, and the Push switches to Spotify mode.";
+  $("autoRow").hidden = !s.autostart_supported;
+  $("autostart").checked = s.autostart;
+  $("cardDemo").hidden = done;
+  for (const id of ["card1", "card2", "card3"]) $(id).hidden = done;
+
+  $("card1").classList.toggle("done", s.configured);
+  $("card2").classList.toggle("done", s.configured);
+  $("card3").classList.toggle("off", !s.configured);
+  $("watching").hidden = s.configured;
+
+  if (s.clipboard && !s.configured && s.clipboard !== lastAuto) {
+    lastAuto = s.clipboard;
+    $("cid").value = s.clipboard;
+    saveClientId(s.clipboard, true);
+  }
+  $("loginNote").textContent = s.login_pending ? "Waiting for Spotify…" : (s.configured ? "Client ID " + s.client_id_hint : "");
+  showErr($("loginErr"), s.error);
+}
+
+async function refresh() {
+  try { render(await api("/api/state")); }
+  catch (e) { $("status").textContent = "The app isn't running. Start Push 2 Spotify mode from the Start menu."; $("dot").className = "dot"; }
+}
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>

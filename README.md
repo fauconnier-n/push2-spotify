@@ -8,38 +8,53 @@ Spotify is still open, Spotify mode comes back.
 same screens and controls (demo player, or connect your own Spotify), with setup instructions. It is the
 reference for the UI and lives in `docs/`: when the app's screens or controls change, change `docs/push2.js` too.
 
-Runs from the shared venv in `C:\claude\push\.venv` (Python 3.12). Extra packages: `requests`, `psutil`.
+## Install (Windows)
 
-## First-time setup
+1. Download **Push2Spotify-Setup-<version>.exe** from the
+   [latest release](https://github.com/fauconnier-n/push2-spotify/releases/latest) and run it. No admin rights needed.
+   The app isn't code-signed yet, so Windows may show "Windows protected your PC": click **More info**, then **Run anyway**.
+2. At the end of the install the app starts and opens its setup page in your browser. It walks you through:
+   - **Demo mode** (optional): see the Push working right away with a pretend library.
+   - **Creating your Spotify app** (needs Spotify Premium): an "Open the Spotify dashboard" button and Copy buttons
+     for each field. Each person uses their own Spotify developer app, so Spotify's 5-user limit for developer apps
+     never applies.
+   - **The Client ID**: copy it on Spotify's page and the setup page picks it up from the clipboard by itself.
+   - **Log in with Spotify**: one click. If something goes wrong, the page says what to fix.
+3. That's it. The app sits in the tray next to the clock (right-click for status, demo mode, Start with Windows,
+   Spotify settings, the log, Quit). It takes the Push whenever Spotify is open and Live is not.
 
-1. Create a Spotify developer app at <https://developer.spotify.com/dashboard> (needs Spotify Premium):
-   - Redirect URI: `http://127.0.0.1:8888/callback` (exactly this)
-   - API: Web API
-   - Copy the **Client ID** (no client secret is used: login is PKCE).
-2. From this folder:
+Settings, the Spotify login and the log live in `%APPDATA%\Push2Spotify` and survive upgrades and uninstalls.
+Starting the app again from the Start menu opens the setup page.
 
-   ```powershell
-   ..\.venv\Scripts\python.exe -m push2spotify setup <CLIENT_ID>
-   ```
+## Running from the source
 
-   A browser opens for the Spotify login. The token is stored in `data\token.json` (git-ignored).
-3. Start the helper (or install it at login, below):
+Runs from the shared venv in `C:\claude\push\.venv` (Python 3.12): `pip install -r requirements.txt`.
 
-   ```powershell
-   ..\.venv\Scripts\python.exe -m push2spotify run
-   ```
-
-## Commands
+- Tray app with the setup page, like the installed version: `..\.venv\Scripts\pythonw.exe Push2Spotify.pyw`
+- Or the command line: `..\.venv\Scripts\python.exe -m push2spotify setup <CLIENT_ID>`, then `... -m push2spotify run`
 
 | Command | What it does |
 |---|---|
-| `run` | The helper. Takes the Push when Spotify runs and Live does not. |
+| `tray` | The tray app and setup page (what the installer runs). |
+| `run` | The helper alone, no tray. Takes the Push when Spotify runs and Live does not. |
 | `run --demo` | Same, with a built-in fake player (no Spotify login, no Spotify process needed). |
-| `login` | Log in again. |
+| `setup <CLIENT_ID>` / `login` | Save the Client ID and log in / log in again, from the command line. |
 | `preview --out preview` | Render every screen and the pad colours to PNGs, no Push needed. |
-| `scripts\install_autostart.ps1 [-Remove]` | Start the helper at Windows login (Startup folder shortcut, `pythonw`). |
+| `selftest` | Check that everything the app needs loads (MIDI, libusb, tray, setup page, drawing). |
+| `scripts\install_autostart.ps1 [-Remove]` | Start the tray app at Windows login (same entry as the tray menu's toggle). |
 
-Log: `data\push2spotify.log`. Settings and scene pins: `data\config.json`.
+When run from the source, data lives in `data\` (log `data\push2spotify.log`, settings and scene pins
+`data\config.json`); set `PUSH2SPOTIFY_HOME` to use another folder.
+
+## Building the installer
+
+`scripts\build.ps1` makes `dist\Push2Spotify\` (PyInstaller folder build), runs its self-test, and, if
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed, `dist\Push2Spotify-Setup-<version>.exe`
+(`installer\Push2Spotify.iss`). Needs `pip install -r requirements-build.txt`.
+
+GitHub Actions (`.github/workflows/build.yml`) does the same on every pull request, installs the result silently,
+self-tests the installed app and uninstalls it. To publish a release: bump `__version__` in
+`push2spotify/__init__.py`, then push a tag `v<version>`; the workflow attaches the installer to a GitHub release.
 
 ## Controls (summary)
 
@@ -96,5 +111,13 @@ push2spotify/
   app.py          screens, controls, LEDs
   render.py       960x160 screen drawing (Pillow)
   __main__.py     CLI and the handover loop (watches Spotify.exe / Ableton Live)
+  tray.py         tray app: runs the handover loop in a thread, status, menu
+  setup_web.py    setup page server on 127.0.0.1:8888 (also the login redirect), setup.html is the page
+  winutil.py      clipboard, Start with Windows (HKCU Run), open folder
+  selftest.py     checks a build has everything it needs
+Push2Spotify.pyw  entry point of the tray app and of the PyInstaller build
+installer/        Inno Setup script
+scripts/build.ps1 builds the app and the installer
 tests/hw_smoke.py scripted run on the real Push with the demo player
+tests/setup_page_check.py  the setup page and login flow, with Spotify faked
 ```
