@@ -26,6 +26,11 @@ QUEUE_COLS = 4  # Queue page: the same list style across the whole width, 4 colu
 QUEUE_SIZE = QUEUE_COLS * PANEL_ROWS
 # pages that show songs as a numbered track list across the whole screen (4 columns of 5)
 TRACKLISTS = ("queue", "liked", "list")
+# pages whose screen is the 6x8 pad grid: one cell per pad, same order (2 = the screen mirrors the pads)
+GRIDS = ("playlists", "albums", "artist", "addto")
+GRID_ROWS = 6
+UNDO_SECS = 10  # Undo reverts the last like / shuffle / repeat / mute for this long
+SONG_WHITE = (110, 110, 110)  # 6: calmer white for song pads
 
 
 def song_pad_cols(screen):
@@ -116,6 +121,10 @@ class App:
         self.search_offset, self.search_busy, self._search_due = 0, False, None
         self.message = None
         self.toast = None
+        self.banner = None       # (kind, text): an error that stays until it is fixed (10)
+        self.undo_action = None  # (label, fn, time) for Undo on actions (12)
+        self.help = False        # Setup held: help map of the current page (11)
+        self._setup_down = None
         self.request_release = False
         self.colors = {}
         self._acc = collections.defaultdict(float)
@@ -131,7 +140,7 @@ class App:
         self._wanted_images = set()
         self._img_cv = threading.Condition()
 
-        self.jobs = Jobs(self.show_toast)
+        self.jobs = Jobs(self._job_error)
         threading.Thread(target=self._poll_loop, name="spotify-poll", daemon=True).start()
         threading.Thread(target=self._image_loop, name="images", daemon=True).start()
 
@@ -149,6 +158,12 @@ class App:
     def detach(self):
         self.active = False
         self.push = None
+
+    def _job_error(self, text):
+        if "No active Spotify device" in text:
+            self.banner = ("device", "No Spotify device. Open Spotify on this PC or your phone, then press Play.")
+        else:
+            self.show_toast(text)
 
     def show_toast(self, text, secs=3.0):
         log.info("toast: %s", text)
@@ -173,6 +188,8 @@ class App:
             try:
                 if time.time() >= self._hold_poll_until:
                     st = self.b.playback()
+                    if self.banner and (self.banner[0] == "network" or (self.banner[0] == "device" and st.get("device"))):
+                        self.banner = None
                     if time.time() >= self._hold_poll_until:
                         if self.muted and st["volume"]:
                             self.muted = False  # volume changed elsewhere
@@ -197,8 +214,12 @@ class App:
                     self.devices = self.b.list_devices()
             except BackendError as e:
                 log.warning("poll: %s", e)
-            except Exception:  # noqa: BLE001
-                log.exception("poll failed")
+            except Exception as e:  # noqa: BLE001
+                if type(e).__module__.startswith(("requests", "urllib3")):
+                    log.warning("poll: %s", e)
+                    self.banner = ("network", "Can't reach Spotify. Check the internet connection; this goes away by itself.")
+                else:
+                    log.exception("poll failed")
 
     def want_image(self, url):
         if url and not self.images.has(url):
@@ -222,7 +243,11 @@ class App:
 
     # ------------------------------------------------------------ helpers
     def pad_items(self):
-        return self.playlists if self.pad_set == "playlists" else self.albums
+        """Items on the pad grid of the current page (Playlists, Albums, Artist, Add to playlist)."""
+        return self.list_items_for(self.screen) if self.screen in GRIDS else []
+
+    def grid_index(self, r, c):
+        return self.offsets[self.screen] + r * 8 + c
 
     def item_color(self, it):
         uri = it["uri"]
@@ -381,11 +406,14 @@ class App:
                     rep.get(st["repeat"], ("Repeat off", None)), ("Add to…", None), ("Go to album", None),
                     ("Go to artist", None), ("Muted", "amber") if self.muted else ("Mute", None), ("", None)]
         if scr == "search":
+            if self.search_wide():
+                res = self.search_results[self.search_offset:self.search_offset + 8]
+                out = [(("Open" if r["kind"] == "artist" else "Play"), None) for r in res]
+                return out + [("", None)] * (8 - len(out))
+            rec = self.cfg.get("recent", [])[:4]
             f = self.FILTERS[self.search_filter][1]
-            res = self.search_results[self.search_offset:self.search_offset + 4]
-            plays = [("Open" if r["kind"] == "artist" else "Play", None) for r in res]
-            plays += [("", None)] * (4 - len(plays))
-            return [(f, "on" if self.search_filter else None, "filter"), ("Clear", None), ("", None), ("", None)] + plays
+            return ([(f, "on" if self.search_filter else None, "filter"), ("Clear", None), ("", None), ("", None)]
+                    + [(q, None, "search") for q in rec] + [("", None)] * (4 - len(rec)))
         if scr == "devices":
             out = []
             for i in range(4):
@@ -393,21 +421,7 @@ class App:
                 out += [(("Playing here", "on") if dv["active"] else ("Play here", None)) if dv else ("", None),
                         ("", None)]
             return out
-        if scr == "setup" or scr in TRACKLISTS:
-            return [("", None)] * 8
-        items, off, _ = self.list_view()
-        verb = "Add" if scr == "addto" else "Play"
-        out = []
-        for i in range(8):
-            if off + i >= len(items):
-                out.append(("", None))
-            elif scr == "artist":
-                out.append(("Songs" if items[off + i]["kind"] == "artist_songs" else "Open", None))
-            elif scr == "queue" and off + i == 0:
-                out.append(("Now", "on"))
-            else:
-                out.append((verb, None))
-        return out
+        return [("", None)] * 8  # grids and song pages: the pads do the work, no repeated labels
 
     # ------------------------------------------------------------ main step
     def step(self):
@@ -419,6 +433,8 @@ class App:
                 self.handle(ev)
             except Exception:  # noqa: BLE001
                 log.exception("handling %s", ev)
+        if self._setup_down and not self.help and time.time() - self._setup_down > 0.45:
+            self.help = True
         if self._search_due and time.time() >= self._search_due:
             self._search_due = None
             self._run_search()
@@ -450,6 +466,12 @@ class App:
             return "Back"  # Go to album was used: back to what the side panel showed before
         return {"artist": (self.artist or {}).get("name", "Artist"), "list": self.list_title,
                 "addto": "Add to playlist", "setup": "Setup"}.get(self.screen, "")
+
+    def can_undo_action(self):
+        return bool(self.undo_action) and time.time() - self.undo_action[2] < UNDO_SECS
+
+    def remember_undo(self, label, fn):
+        self.undo_action = (label, fn, time.time())
 
     def can_back(self):
         return bool(self.history) or (self.screen == "nowplaying" and bool(self.np_stack))
@@ -494,18 +516,23 @@ class App:
         if name == "shift":
             self.shift = pressed
             return
-        if name == "select":
+        if name == "select":  # hold Select + tap a pad = add it to the queue
+            self.select_held = pressed
+            return
+        if name == "setup":  # short press = Setup page, hold = help map of this page (11)
             if pressed:
-                self.select_held, self._select_used = True, False
+                self._setup_down = time.time()
             else:
-                self.select_held = False
-                if not self._select_used:
-                    self.play_selection()
+                if self.help:
+                    self.help = False
+                elif self.screen == "setup":
+                    self.back() if self.history else self.go_tab("nowplaying")
+                else:
+                    self.go("setup")
+                self._setup_down = None
             return
         if not pressed:
             return
-        if self.select_held:
-            self._select_used = True
         st = self.state
         if name == "play":
             if self.shift:
@@ -527,44 +554,38 @@ class App:
         elif name in ("aup", "adown") and self.screen == "nowplaying":
             self.scroll_panel(-PANEL_SIZE if name == "aup" else PANEL_SIZE)
         elif name in ("aup", "adown"):
-            self.move_sel(-1 if name == "aup" else 1)
+            self.scroll(-1 if name == "aup" else 1)
         elif name == "layout":
             self.pad_mode = "library" if self.pad_mode == "cover" else "cover"
         elif name == "note":
-            self.pad_set, self.pad_mode, self.pad_row = "playlists", "library", 0
-            if self.screen in ("nowplaying", "search") + TRACKLISTS:
-                self.go_tab("playlists")
+            self.pad_mode = "library"
+            self.go_tab("playlists")
         elif name == "session":
-            self.pad_set, self.pad_mode, self.pad_row = "albums", "library", 0
-            if self.screen in ("nowplaying", "search") + TRACKLISTS:
-                self.go_tab("albums")
+            self.pad_mode = "library"
+            self.go_tab("albums")
         elif name in ("octup", "octdown", "pagel", "pager") and song_pad_cols(self.screen):
             cols = {"octup": -1, "octdown": 1, "pagel": -4, "pager": 4}[name]
             if self.screen in TRACKLISTS:
                 self.scroll(cols)
             else:
                 self.scroll_panel(max(-2, min(2, cols)) * PANEL_ROWS)
-        elif name in ("octup", "octdown", "pagel", "pager"):
-            step = {"octup": -1, "octdown": 1, "pagel": -6, "pager": 6}[name]
-            rows = (len(self.pad_items()) + 7) // 8
-            self.pad_row = max(0, min(max(0, rows - 6), self.pad_row + step))
+        elif name in ("octup", "octdown", "pagel", "pager") and self.screen in GRIDS:
+            self.scroll({"octup": -1, "octdown": 1, "pagel": -GRID_ROWS, "pager": GRID_ROWS}[name])
         elif name == "delete":
             if self.screen == "search":
                 self.set_query(self.query[:-1])
-        elif name == "duplicate":
-            self.queue_selection()
         elif name == "addtrack":
             if st["track"]:
                 self.go("addto")
         elif name in ("clip", "browse", "mix", "device"):
             self.go_tab({"clip": "nowplaying", "browse": "playlists", "mix": "queue", "device": "devices"}[name])
-        elif name == "setup":
-            if self.screen == "setup":
-                self.back() if self.history else self.go_tab("nowplaying")
-            else:
-                self.go("setup")
         elif name == "user":
             self.request_release = True
+        elif name == "undo" and self.can_undo_action():
+            label, fn, _ = self.undo_action
+            self.undo_action = None
+            fn()
+            self.show_toast("Undone: " + label)
         elif name in ("undo", "low7") and self.screen == "nowplaying" and self.np_stack:
             self.panel_back()
         elif name == "undo" or (name == "low7" and self.history):
@@ -598,15 +619,22 @@ class App:
                 self.toggle_mute()
             return
         if scr == "search":
+            if self.search_wide():
+                k = self.search_offset + i
+                if k < len(self.search_results):
+                    self.remember_search()
+                    self.activate(self.search_results[k])
+                return
             if i == 0:
                 self.search_filter = (self.search_filter + 1) % len(self.FILTERS)
                 self._search_due = time.time()
             elif i == 1:
                 self.set_query("")
             elif i >= 4:
-                k = self.search_offset + i - 4
-                if k < len(self.search_results):
-                    self.activate(self.search_results[k])
+                rec = self.cfg.get("recent", [])
+                if i - 4 < len(rec):
+                    self.set_query(rec[i - 4])
+                    self._search_due = time.time()
             return
         if scr == "devices":
             k = i // 2
@@ -628,15 +656,14 @@ class App:
         scr = self.screen
         items = self.list_items_for(scr)
         it = items[k]
-        if self.select_held:
-            self._select_used = True
+        if self.select_held and scr != "addto":
             return self.enqueue(it)
         if scr == "addto":
             t = self.state["track"]
             if t:
                 self.act(lambda: self.b.add_to_playlist(it, t), hold=0)
                 self.show_toast(f"Added to {it['name']}")
-            self.go("nowplaying")
+            self.back() if self.history else self.go_tab("nowplaying")
         elif scr in ("playlists", "albums"):
             self.play_context(it)
         elif scr == "artist":
@@ -779,8 +806,6 @@ class App:
             self.show_toast("Shift + this button pins what is playing")
 
     def on_pad(self, r, c):
-        if self.select_held:
-            self._select_used = True
         if self.pad_mode == "cover":
             self.pad_mode = "library"
             return
@@ -810,22 +835,10 @@ class App:
                         self.play_from_panel(k)
                 return
         if r < 6:
-            items = self.pad_items()
-            k = (self.pad_row + r) * 8 + c
-            if k < len(items) and self.screen == "addto":
-                it, t = items[k], self.state["track"]
-                if it.get("kind") != "playlist" or not it.get("mine"):
-                    self.show_toast("Pick one of your own playlists")
-                elif t:
-                    self.act(lambda: self.b.add_to_playlist(it, t), hold=0)
-                    self.show_toast(f"Added to {it['name']}")
-                    self.back() if self.history else self.go_tab("nowplaying")
-                return
-            if k < len(items):
-                if self.select_held:
-                    self.enqueue(items[k])
-                else:
-                    self.play_context(items[k])
+            if self.screen in GRIDS:
+                k = self.grid_index(r, c)
+                if k < len(self.pad_items()):
+                    self.activate_list_item(k)
             return
         if r == 6:
             t = self.state["track"]
@@ -885,7 +898,7 @@ class App:
         if scr == "search":
             n = self._ticks("scroll", delta, 4)
             if n:
-                last = max(0, len(self.search_results) - 4)
+                last = max(0, len(self.search_results) - (8 if self.search_wide() else 4))
                 self.search_offset = max(0, min(last, self.search_offset + n))
             return
         if scr in TRACKLISTS and name != "tempo":
@@ -893,17 +906,13 @@ class App:
             if n:
                 self.scroll(n)
             return
-        if scr in LIST_SCREENS:
-            n = self._ticks("scroll", delta, 3 if name == "tempo" else 4)
+        if scr in GRIDS:
+            n = self._ticks("scroll", delta, 4)
             if n:
-                self.move_sel(n) if name == "tempo" else self.scroll(n)
+                self.scroll(n)
 
     def on_touch(self, name):
-        if self.screen in LIST_SCREENS and self.screen not in TRACKLISTS and name.startswith("e"):
-            items, off, _ = self.list_view()
-            k = off + int(name[1])
-            if k < len(items):
-                self.sel[self.screen] = k
+        pass  # touching an encoder no longer selects: pads are the one way to choose (5)
 
     def scroll(self, n):
         scr = self.screen
@@ -914,11 +923,10 @@ class App:
             off = self.offsets[scr]
             self.sel[scr] = max(off, min(off + QUEUE_SIZE - 1, self.sel[scr]))
             return
-        items = self.list_items_for(scr)
-        last = max(0, len(items) - 8)
-        self.offsets[scr] = max(0, min(last, self.offsets[scr] + n))
-        off = self.offsets[scr]
-        self.sel[scr] = max(off, min(off + 7, self.sel[scr]))
+        if scr in GRIDS:  # n rows of 8
+            items = self.list_items_for(scr)
+            rows = (len(items) + 7) // 8
+            self.offsets[scr] = max(0, min(max(0, rows - GRID_ROWS), self.offsets[scr] // 8 + n)) * 8
 
     def move_sel(self, n):
         scr = self.screen
@@ -983,6 +991,10 @@ class App:
         self.act(lambda: self.b.set_volume(v), key="volume")
 
     def toggle_mute(self):
+        self.remember_undo("unmute" if not self.muted else "mute", self._toggle_mute)
+        self._toggle_mute()
+
+    def _toggle_mute(self):
         if self.muted:
             v = self.unmute_volume or 50
             self.set_volume(v)
@@ -993,6 +1005,10 @@ class App:
             self.muted = True
 
     def toggle_shuffle(self):
+        self.remember_undo("shuffle " + ("off" if not self.state["shuffle"] else "on"), self._toggle_shuffle)
+        self._toggle_shuffle()
+
+    def _toggle_shuffle(self):
         on = not self.state["shuffle"]
         self.state = dict(self.state, shuffle=on)
         self.act(lambda: self.b.set_shuffle(on))
@@ -1000,14 +1016,21 @@ class App:
     def cycle_repeat(self):
         cur = self.state["repeat"]
         nxt = REPEAT_CYCLE[(REPEAT_CYCLE.index(cur) + 1) % 3] if cur in REPEAT_CYCLE else "context"
+        self.remember_undo("repeat " + {"off": "off", "context": "all", "track": "one"}.get(cur, cur),
+                           lambda: self._set_repeat(cur))
+        self._set_repeat(nxt)
+
+    def _set_repeat(self, nxt):
         self.state = dict(self.state, repeat=nxt)
         self.act(lambda: self.b.set_repeat(nxt))
 
-    def toggle_like(self):
+    def toggle_like(self, undoing=False):
         t = self.state["track"]
         if not t:
             return
         on = not self.state["liked"]
+        if not undoing:
+            self.remember_undo(("unlike " if on else "like ") + t["name"], lambda: self.toggle_like(undoing=True))
         self.state = dict(self.state, liked=on)
         uri = t["uri"]
         self.act(lambda: self.b.set_liked(uri, on))
@@ -1015,6 +1038,17 @@ class App:
             self.liked = [t] + [x for x in self.liked if x["uri"] != uri]
         else:
             self.liked = [x for x in self.liked if x["uri"] != uri]
+
+    def search_wide(self):
+        """Results take the whole screen once you typed 2 letters and something came back."""
+        return len(self.query) >= 2 and bool(self.search_results)
+
+    def remember_search(self):
+        q = self.query.strip()
+        if len(q) >= 2:
+            rec = [x for x in self.cfg.get("recent", []) if x.lower() != q.lower()]
+            self.cfg["recent"] = [q] + rec[:7]
+            self.save_cfg()
 
     def set_query(self, q):
         self.query = q[:40]
@@ -1060,8 +1094,8 @@ class App:
         white("accent", st["shuffle"])
         white("repeat", st["repeat"] != "off")
         white("layout", self.pad_mode == "cover")
-        white("note", self.pad_mode == "library" and self.pad_set == "playlists")
-        white("session", self.pad_mode == "library" and self.pad_set == "albums")
+        white("note", scr == "playlists")
+        white("session", scr == "albums")
         white("clip", scr == "nowplaying")
         white("browse", scr == "playlists")
         white("mix", scr == "queue")
@@ -1069,11 +1103,11 @@ class App:
         white("setup", scr == "setup")
         white("user", False)
         white("addtrack", scr == "addto")
-        white("duplicate", False, scr in ("playlists", "albums", "liked", "list", "search"))
+        white("duplicate", False, False)
         white("delete", False, scr == "search")
         for n in ("aleft", "aright", "shift", "select"):
             white(n, n == "shift" and self.shift or n == "select" and self.select_held)
-        lst = scr in LIST_SCREENS or scr == "search" or scr == "nowplaying"
+        lst = scr in LIST_SCREENS or scr == "search" or scr == "nowplaying"  # arrows scroll
         white("aup", False, lst)
         white("adown", False, lst)
         lib = self.pad_mode == "library"
@@ -1081,16 +1115,16 @@ class App:
             tracks, start, _ = self.song_view()
             size = QUEUE_SIZE if scr in TRACKLISTS else PANEL_SIZE
             up, down = start > 0, start + size < len(tracks)
-        elif lib and scr != "search":
+        elif lib and scr in GRIDS:
             rows = (len(self.pad_items()) + 7) // 8
-            up, down = self.pad_row > 0, self.pad_row < rows - 6
+            up, down = self.offsets[scr] > 0, self.offsets[scr] // 8 < rows - GRID_ROWS
         else:
             up = down = False
         white("octup", False, up)
         white("octdown", False, down)
         white("pagel", False, up)
         white("pager", False, down)
-        white("undo", self.can_back())
+        white("undo", self.can_back() or self.can_undo_action())
         for n in ("tap", "metro", "solo", "stop", "convert", "double", "quantize", "new", "fixed",
                   "automate", "adddev", "master", "scale"):
             p.button_led(n, 0, 0)
@@ -1124,7 +1158,7 @@ class App:
                 if k is None or k >= len(tracks):
                     p.pad_rgb(r, c, (0, 0, 0))
                 else:
-                    p.pad_rgb(r, c, PAL_FIXED[103] if k == cur else (170, 170, 170))
+                    p.pad_rgb(r, c, PAL_FIXED[103] if k == cur else SONG_WHITE)
 
     def update_pads(self):
         p, st = self.push, self.state
@@ -1145,13 +1179,15 @@ class App:
                     p.pad_rgb(r, c, bg if bg == render.LED_BLUE_A else led_rgb(bg, 1.3))
                     continue
                 items = self.pad_items()
-                k = (self.pad_row + r) * 8 + c
+                k = self.grid_index(r, c) if self.screen in GRIDS else len(items)
                 if k >= len(items):
                     p.pad_rgb(r, c, (0, 0, 0))
                     continue
                 it = items[k]
                 if it["uri"] == st.get("context_uri"):
-                    p.pad_rgb(r, c, (255, 255, 255))
+                    p.pad_rgb(r, c, PAL_FIXED[103])  # playing = green everywhere (1)
+                elif it.get("kind") == "artist_songs":
+                    p.pad_rgb(r, c, SONG_WHITE)
                 else:
                     p.pad_rgb(r, c, led_rgb(self.item_color(it)))
         # progress row

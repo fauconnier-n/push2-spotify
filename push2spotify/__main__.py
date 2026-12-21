@@ -70,6 +70,52 @@ def make_backend(args, data: Path, cfg: dict):
     return SpotifyBackend(SpotifyClient(auth))
 
 
+RESUME_HOTKEY = "Ctrl+Alt+P"
+
+
+def _hotkey_thread(on_press):
+    """Ctrl+Alt+P anywhere in Windows brings Spotify mode back after User (13). Plain Win32, no extra package."""
+    import ctypes
+    from ctypes import wintypes
+
+    def run():
+        user32 = ctypes.windll.user32
+        if not user32.RegisterHotKey(None, 1, 0x0001 | 0x0002 | 0x4000, ord("P")):  # Alt | Ctrl | no-repeat
+            log.warning("Could not register %s (another app uses it)", RESUME_HOTKEY)
+            return
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == 0x0312:  # WM_HOTKEY
+                on_press()
+    threading.Thread(target=run, name="hotkey", daemon=True).start()
+
+
+def _resume_listener(lock, on_resume):
+    """`python -m push2spotify resume` connects to the single-instance port and sends b"resume"."""
+    lock.listen(2)
+
+    def run():
+        while True:
+            try:
+                c, _ = lock.accept()
+                with c:
+                    c.settimeout(1.0)
+                    if c.recv(16).strip() == b"resume":
+                        on_resume()
+            except OSError:
+                time.sleep(0.5)
+    threading.Thread(target=run, name="resume", daemon=True).start()
+
+
+def cmd_resume(args):
+    try:
+        with socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=2) as c:
+            c.sendall(b"resume")
+        print("Spotify mode resumed.")
+    except OSError:
+        print("The helper is not running. Start it with: pythonw -m push2spotify run --quiet")
+
+
 def cmd_run(args):
     from .push2 import Push2Device
 
@@ -95,6 +141,9 @@ def cmd_run(args):
     next_try = 0.0
     next_check = 0.0         # next time we look for the Push MIDI port while we own it
     leaving = None           # (deadline, reason) while showing a goodbye message
+    resume_flag = threading.Event()
+    _resume_listener(lock, resume_flag.set)
+    _hotkey_thread(resume_flag.set)
 
     def release():
         nonlocal push
@@ -111,6 +160,11 @@ def cmd_run(args):
             live_seen = True
         if not spot:
             paused = False
+        if resume_flag.is_set():
+            resume_flag.clear()
+            if paused:
+                log.info("Resumed (hotkey or resume command)")
+            paused = False
         want = spot and not live and not paused
         now = time.time()
 
@@ -125,7 +179,7 @@ def cmd_run(args):
                 app.message = ("Ableton Live has the Push", "Spotify mode is paused. It comes back on its own when Live closes.", (255, 255, 255))
                 leaving = (now + 0.6, "live")
             elif paused:
-                app.message = ("Spotify mode paused", "Restart Spotify to bring it back. Ableton Live can take the Push now.", (140, 140, 140))
+                app.message = ("Spotify mode paused", "Press Ctrl+Alt+P on the PC (or restart Spotify) to bring it back.", (140, 140, 140))
                 leaving = (now + 2.0, "paused")
             else:
                 app.message = ("Push is idle", "Spotify mode starts when Spotify opens. Ableton Live takes over whenever it opens.", (140, 140, 140))
@@ -303,10 +357,11 @@ def main():
     s = sub.add_parser("setup")
     s.add_argument("client_id")
     sub.add_parser("login")
+    sub.add_parser("resume", help="bring Spotify mode back after the User button")
     p = sub.add_parser("preview")
     p.add_argument("--out", default="preview")
     args = ap.parse_args()
-    {"run": cmd_run, "setup": cmd_setup, "login": cmd_login, "preview": cmd_preview}[args.cmd](args)
+    {"run": cmd_run, "setup": cmd_setup, "login": cmd_login, "preview": cmd_preview, "resume": cmd_resume}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -84,19 +84,19 @@
     play: 'Play or pause. Lit green while playing. Shift + Play restarts the song.', record: 'Like or unlike the song that is playing. Lit red when liked.',
     mute: 'Mute or unmute. Lit amber while muted.', accent: 'Shuffle on or off.', repeat: 'Repeat off, all, one.',
     aleft: 'Previous song. Shift + Left jumps back 10 seconds.', aright: 'Next song. Shift + Right jumps ahead 10 seconds.',
-    aup: 'Move the highlight in lists. On Now Playing: scroll the side panel.', adown: 'Move the highlight in lists. On Now Playing: scroll the side panel.',
+    aup: 'Scroll the songs, the pad grid or the search results.', adown: 'Scroll the songs, the pad grid or the search results.',
     layout: 'Pads show the album cover as 8 × 8 pixels. Press again, or tap a pad, to go back.',
-    note: 'Pads show your playlists (and opens Playlists from Now Playing).', session: 'Pads show your saved albums (and opens Albums from Now Playing).',
-    octup: 'Pads: previous row of playlists or albums.', octdown: 'Pads: next row of playlists or albums.', pagel: 'Pads: previous page.', pager: 'Pads: next page.',
-    shift: 'Second functions. Click to latch it for the next press (or hold the Shift key).',
-    select: 'Play the highlighted item. Click once, then a pad or item, to queue it instead.',
-    delete: 'Search: erase the last letter.', undo: 'Back to the previous screen. On Now Playing after Go to album: back to what is playing.',
-    duplicate: 'Add the highlighted item to the queue.', addtrack: 'Add the playing song to one of your playlists.',
+    note: 'Opens Playlists.', session: 'Opens Albums.',
+    octup: 'Scroll up a row (pad grid) or a column (songs).', octdown: 'Scroll down a row (pad grid) or a column (songs).', pagel: 'Scroll a page back.', pager: 'Scroll a page on.',
+    shift: 'Second functions, written on the top row while it is held. Click to latch it for the next press (or hold the Shift key).',
+    select: 'Hold it and tap a pad to add that item to the queue (here: click it, then a pad).',
+    delete: 'Search: erase the last letter.', undo: 'Undoes your last like, shuffle, repeat or mute (for 10 s), otherwise goes back.',
+    addtrack: 'Add the playing song to one of your playlists.',
     clip: 'Now Playing.', browse: 'Playlists.', mix: 'Queue.', device: 'Devices: choose where Spotify plays.',
-    setup: 'Setup: pad and screen brightness, and the Spotify account.', user: 'Hand the Push back (on the real Push, to Live).',
-    tempo: 'Move the highlight in lists.', swing: 'Fine seek through the song.'
+    setup: 'Press: Setup (brightness, account). Hold: help for this page.', user: 'Hand the Push back (on the real Push, to Live; Ctrl+Alt+P brings it back).',
+    swing: 'Fine seek through the song.'
   };
-  const UNUSED = ['master', 'tap', 'metro', 'solo', 'stop', 'convert', 'double', 'quantize', 'new', 'fixed', 'automate', 'adddev', 'scale'];
+  const UNUSED = ['tempo', 'duplicate', 'master', 'tap', 'metro', 'solo', 'stop', 'convert', 'double', 'quantize', 'new', 'fixed', 'automate', 'adddev', 'scale'];
   const describe = (name) => {
     const scr = app.screen;
     if (UNUSED.includes(name)) return 'Not used in Spotify mode, so it stays dark.';
@@ -111,7 +111,7 @@
       if (scr === 'devices') return i % 2 === 0 ? 'Volume of the device above it.' : 'Not used here.';
       if (scr === 'setup') return i === 0 ? 'Pad brightness.' : i === 1 ? 'Screen brightness.' : 'Not used here.';
       if (scr === 'search') return 'Scroll through the results.';
-      return 'Scroll the list. Click (touch) it to highlight the item above it.';
+      return 'Scroll.';
     }
     return '';
   };
@@ -138,6 +138,12 @@
   for (const [name, el] of Object.entries(buttons)) {
     el.addEventListener('mouseenter', () => showHelp(label(name), describe(name)));
     el.addEventListener('focus', () => showHelp(label(name), describe(name)));
+    if (name === 'setup') { // press = Setup page, hold = help for this page
+      el.addEventListener('pointerdown', () => app.onButton('setup', true));
+      el.addEventListener('pointerup', () => { app.onButton('setup', false); showHelp(label(name), describe(name)); });
+      el.addEventListener('pointerleave', () => { if (app._setup_down) app.onButton('setup', false); });
+      continue;
+    }
     el.addEventListener('click', () => {
       if (name === 'shift') { shiftLatch = !shiftLatch; app.onButton('shift', shiftLatch); }
       else if (name === 'select') { selectLatch = !selectLatch; app.onButton('select', selectLatch); }
@@ -192,7 +198,7 @@
     if (e.key === 'ArrowUp') return press('aup');
     if (e.key === 'ArrowDown') return press('adown');
     if (e.key === 'Escape') return press('undo');
-    if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); app.onButton('select', true); app.onButton('select', false); return; }
+    if (e.key === '?') { e.preventDefault(); app.help = !app.help; return; }
     if (e.key === 'Backspace' && app.screen === 'search') return press('delete');
     if (app.screen === 'search' && e.key.length === 1 && /[\w '&.-]/.test(e.key)) { e.preventDefault(); app.setQuery(app.query + e.key.toUpperCase()); }
   });

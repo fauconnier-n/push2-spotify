@@ -562,7 +562,12 @@ class Jobs {
 const C_OFF = 0, C_DIM = 101, C_WHITE = 102, C_GREEN = 103, C_RED = 104, C_AMBER = 105;
 const REPEAT_CYCLE = ['off', 'context', 'track'];
 const LIST_SCREENS = ['playlists', 'albums', 'liked', 'queue', 'list', 'addto', 'artist'];
-const GREEN = [43, 217, 138], RED = [255, 90, 95], AMBER = [255, 181, 71], WHITE = [255, 255, 255], GREY = [154, 154, 154], DIM = [140, 140, 140], LINE = [38, 38, 38];
+const GREEN = [43, 217, 138], RED = [255, 90, 95], AMBER = [255, 181, 71], WHITE = [255, 255, 255], GREY = [176, 176, 176], DIM = [150, 150, 150], LINE = [38, 38, 38];
+const SUB = [172, 172, 172], MUTE_T = [135, 135, 135]; // secondary text: 12 px and light enough to read from arm's length
+// pages whose screen is the 6x8 pad grid: one cell per pad, same order
+const GRIDS = ['playlists', 'albums', 'artist', 'addto'], GRID_ROWS = 6;
+const UNDO_SECS = 10; // Undo reverts the last like / shuffle / repeat / mute for this long
+const SONG_WHITE = [110, 110, 110]; // calmer white for song pads
 const PAD_GREEN = [30, 215, 96], PAD_RED = [255, 60, 70];
 const KEY_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T',
   'U', 'V', 'W', 'X', 'Y', 'Z', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', "'", '-', '&', '.',
@@ -585,7 +590,7 @@ class App {
     this.images = images;
     let cfg = {}; try { cfg = JSON.parse(localStorage.getItem(LS.cfg) || '{}'); } catch (e) { /* ignore */ }
     this.cfg = Object.assign({ pad_brightness: 100, display_brightness: 200 }, cfg);
-    this.jobs = new Jobs((t) => this.showToast(t));
+    this.jobs = new Jobs((t) => this._jobError(t));
     this.colors = {};
     this.setBackend(backend);
     setInterval(() => this._poll(), 1000);
@@ -602,11 +607,12 @@ class App {
     this.artist = null; this.artist_items = [];
     this.history = []; this.screen = 'nowplaying';
     this.offsets = {}; this.sel = {};
-    this.pad_set = 'playlists'; this.pad_mode = 'library'; this.pad_row = 0;
+    this.pad_mode = 'library';
     this.shift = false; this.select_held = false; this._select_used = false;
     this.muted = false; this.unmute_volume = 50;
     this.query = ''; this.search_filter = 0; this.search_results = []; this.search_offset = 0; this.search_busy = false; this._search_due = null;
     this.message = null; this.toast = null;
+    this.banner = null; this.undo_action = null; this.help = false; this._setup_down = null;
     this._acc = {}; this._hold_poll_until = 0; this._last_track_uri = undefined;
     this._ctx_tracks = {}; this.np_browse = null; this.np_off = null;
     this.np_stack = []; // what the side panel showed before each Go to album (null = the queue)
@@ -621,6 +627,11 @@ class App {
   selOf(s) { return this.sel[s] || 0; }
   saveCfg() { localStorage.setItem(LS.cfg, JSON.stringify(this.cfg)); }
   showToast(text, secs = 3) { this.toast = [text, now() + secs]; }
+  /** An error that stays until it is fixed (no device), instead of a 3 s toast. */
+  _jobError(text) {
+    if (/no active (spotify )?device/i.test(text)) this.banner = ['device', 'No Spotify device. Open Spotify on this PC or your phone, then press Play.'];
+    else this.showToast(text);
+  }
 
   async _loadLibrary() {
     const g = this.gen;
@@ -637,6 +648,7 @@ class App {
       if (now() >= this._hold_poll_until) {
         const st = await b.playback();
         if (g !== this.gen) return;
+        if (this.banner && (this.banner[0] === 'network' || (this.banner[0] === 'device' && st.device))) this.banner = null;
         if (now() >= this._hold_poll_until) {
           if (this.muted && st.volume) this.muted = false;
           this.state = st;
@@ -660,6 +672,7 @@ class App {
       }
     } catch (e) {
       if (e instanceof BackendError && g === this.gen) this._pollError = e.message;
+      else if (e instanceof TypeError && g === this.gen) this.banner = ['network', "Can't reach Spotify. Check the internet connection; this goes away by itself."];
       console.warn('poll', e);
     } finally { this._polling = false; }
   }
@@ -667,7 +680,9 @@ class App {
   act(fn, hold = 1.5, key) { this._hold_poll_until = now() + hold; this.jobs.add(fn, key); }
 
   // ---------------------------------------------------------------- helpers
-  padItems() { return this.pad_set === 'playlists' ? this.playlists : this.albums; }
+  /** Items on the pad grid of the current page (Playlists, Albums, Artist, Add to playlist). */
+  padItems() { return GRIDS.includes(this.screen) ? this.listItemsFor(this.screen) : []; }
+  gridIndex(r, c) { return this.off(this.screen) + r * 8 + c; }
   itemColor(it) {
     if (!it) return [50, 50, 50];
     if (this.colors[it.uri]) return this.colors[it.uri];
@@ -788,28 +803,21 @@ class App {
         ['Go to artist', null], this.muted ? ['Muted', 'amber'] : ['Mute', null], ['', null]];
     }
     if (scr === 'search') {
-      const f = this.FILTERS[this.search_filter][1];
-      const res = this.search_results.slice(this.search_offset, this.search_offset + 4);
-      const plays = res.map((r) => [r.kind === 'artist' ? 'Open' : 'Play', null]);
-      while (plays.length < 4) plays.push(['', null]);
-      return [[f, this.search_filter ? 'on' : null, 'filter'], ['Clear', null], ['', null], ['', null]].concat(plays);
+      if (this.searchWide()) {
+        const out = this.search_results.slice(this.search_offset, this.search_offset + 8).map((r) => [r.kind === 'artist' ? 'Open' : 'Play', null]);
+        while (out.length < 8) out.push(['', null]);
+        return out;
+      }
+      const f = this.FILTERS[this.search_filter][1], rec = (this.cfg.recent || []).slice(0, 4).map((q) => [q, null, 'search']);
+      while (rec.length < 4) rec.push(['', null]);
+      return [[f, this.search_filter ? 'on' : null, 'filter'], ['Clear', null], ['', null], ['', null]].concat(rec);
     }
     if (scr === 'devices') {
       const out = [];
       for (let i = 0; i < 4; i++) { const dv = this.devices[i]; out.push(dv ? (dv.active ? ['Playing here', 'on'] : ['Play here', null]) : ['', null], ['', null]); }
       return out;
     }
-    if (scr === 'setup' || TRACKLISTS.includes(scr)) return Array(8).fill(['', null]);
-    const [items, off] = this.listView();
-    const verb = scr === 'addto' ? 'Add' : 'Play';
-    const out = [];
-    for (let i = 0; i < 8; i++) {
-      if (off + i >= items.length) out.push(['', null]);
-      else if (scr === 'artist') out.push([items[off + i].kind === 'artist_songs' ? 'Songs' : 'Open', null]);
-      else if (scr === 'queue' && off + i === 0) out.push(['Now', 'on']);
-      else out.push([verb, null]);
-    }
-    return out;
+    return Array(8).fill(['', null]); // grids and song pages: the pads do the work, no repeated labels
   }
   pageTitle() {
     if (this.screen === 'nowplaying' && this.np_stack.length) return 'Back'; // Go to album was used
@@ -817,6 +825,7 @@ class App {
   }
 
   step() {
+    if (this._setup_down && !this.help && now() - this._setup_down > 0.45) this.help = true;
     if (this._search_due && now() >= this._search_due) { this._search_due = null; this._runSearch(); }
   }
 
@@ -842,13 +851,18 @@ class App {
   onButton(name, pressed) {
     if (this.message) { if (pressed) { this.message = null; this._poll(); } return; }
     if (name === 'shift') { this.shift = pressed; return; }
-    if (name === 'select') {
-      if (pressed) { this.select_held = true; this._select_used = false; }
-      else { this.select_held = false; if (!this._select_used) this.playSelection(); }
+    if (name === 'select') { this.select_held = pressed; if (pressed) this._select_used = false; return; } // hold Select + pad = queue it
+    if (name === 'setup') { // short press = Setup page, hold = help map of this page
+      if (pressed) this._setup_down = now();
+      else {
+        if (this.help) this.help = false;
+        else if (this.screen === 'setup') { if (this.history.length) this.back(); else this.goTab('nowplaying'); }
+        else this.go('setup');
+        this._setup_down = null;
+      }
       return;
     }
     if (!pressed) return;
-    if (this.select_held) this._select_used = true;
     const st = this.state;
     if (name === 'play') this.shift ? this.seekTo(0) : this.togglePlay();
     else if (name === 'record') this.toggleLike();
@@ -858,25 +872,20 @@ class App {
     else if (name === 'aleft') this.shift ? this.seekBy(-10000) : this.prev();
     else if (name === 'aright') this.shift ? this.seekBy(10000) : this.next();
     else if ((name === 'aup' || name === 'adown') && this.screen === 'nowplaying') this.scrollPanel(name === 'aup' ? -PANEL_SIZE : PANEL_SIZE);
-    else if (name === 'aup' || name === 'adown') this.moveSel(name === 'aup' ? -1 : 1);
+    else if (name === 'aup' || name === 'adown') this.scroll(name === 'aup' ? -1 : 1);
     else if (name === 'layout') this.pad_mode = this.pad_mode === 'cover' ? 'library' : 'cover';
-    else if (name === 'note') { this.pad_set = 'playlists'; this.pad_mode = 'library'; this.pad_row = 0; if (['nowplaying', 'search'].concat(TRACKLISTS).includes(this.screen)) this.goTab('playlists'); }
-    else if (name === 'session') { this.pad_set = 'albums'; this.pad_mode = 'library'; this.pad_row = 0; if (['nowplaying', 'search'].concat(TRACKLISTS).includes(this.screen)) this.goTab('albums'); }
+    else if (name === 'note') { this.pad_mode = 'library'; this.goTab('playlists'); }
+    else if (name === 'session') { this.pad_mode = 'library'; this.goTab('albums'); }
     else if (['octup', 'octdown', 'pagel', 'pager'].includes(name) && songPadCols(this.screen)) {
       const cols = { octup: -1, octdown: 1, pagel: -4, pager: 4 }[name];
       if (TRACKLISTS.includes(this.screen)) this.scroll(cols); else this.scrollPanel(clamp(cols, -2, 2) * PANEL_ROWS);
     }
-    else if (['octup', 'octdown', 'pagel', 'pager'].includes(name)) {
-      const stepv = { octup: -1, octdown: 1, pagel: -6, pager: 6 }[name];
-      const rows = Math.ceil(this.padItems().length / 8);
-      this.pad_row = clamp(this.pad_row + stepv, 0, Math.max(0, rows - 6));
-    }
+    else if (['octup', 'octdown', 'pagel', 'pager'].includes(name) && GRIDS.includes(this.screen)) this.scroll({ octup: -1, octdown: 1, pagel: -GRID_ROWS, pager: GRID_ROWS }[name]);
     else if (name === 'delete') { if (this.screen === 'search') this.setQuery(this.query.slice(0, -1)); }
-    else if (name === 'duplicate') this.queueSelection();
     else if (name === 'addtrack') { if (st.track) this.go('addto'); }
     else if (['clip', 'browse', 'mix', 'device'].includes(name)) this.goTab({ clip: 'nowplaying', browse: 'playlists', mix: 'queue', device: 'devices' }[name]);
-    else if (name === 'setup') { if (this.screen !== 'setup') this.go('setup'); else if (this.history.length) this.back(); else this.goTab('nowplaying'); }
     else if (name === 'user') this.message = ['Push handed back', 'On the real Push, Live (or nothing) gets it now. Press any button to come back.', GREY];
+    else if (name === 'undo' && this.canUndoAction()) { const [label, fn] = this.undo_action; this.undo_action = null; fn(); this.showToast('Undone: ' + label); }
     else if ((name === 'undo' || name === 'low7') && this.screen === 'nowplaying' && this.np_stack.length) this.panelBack();
     else if (name === 'undo' || (name === 'low7' && this.history.length)) this.back();
     else if (/^low\d$/.test(name)) { const k = this.TABS[+name[3]][0]; if (k) this.goTab(k); }
@@ -897,9 +906,10 @@ class App {
       return;
     }
     if (scr === 'search') {
+      if (this.searchWide()) { const k = this.search_offset + i; if (k < this.search_results.length) { this.rememberSearch(); this.activate(this.search_results[k]); } return; }
       if (i === 0) { this.search_filter = (this.search_filter + 1) % this.FILTERS.length; this._search_due = now(); }
       else if (i === 1) this.setQuery('');
-      else if (i >= 4) { const k = this.search_offset + i - 4; if (k < this.search_results.length) this.activate(this.search_results[k]); }
+      else if (i >= 4) { const rec = this.cfg.recent || []; if (i - 4 < rec.length) { this.setQuery(rec[i - 4]); this._search_due = now(); } }
       return;
     }
     if (scr === 'devices') {
@@ -912,20 +922,25 @@ class App {
       }
       return;
     }
-    if (LIST_SCREENS.includes(scr) && !TRACKLISTS.includes(scr)) {
-      const [items, off] = this.listView();
-      const k = off + i;
-      if (k < items.length) { this.sel[scr] = k; this.activateListItem(k); }
-    }
   }
+  /** Results take the whole screen once you typed 2 letters and something came back. */
+  searchWide() { return this.query.length >= 2 && this.search_results.length > 0; }
+  rememberSearch() {
+    const q = this.query.trim();
+    if (q.length < 2) return;
+    this.cfg.recent = [q].concat((this.cfg.recent || []).filter((x) => x.toLowerCase() !== q.toLowerCase())).slice(0, 8);
+    this.saveCfg();
+  }
+  canUndoAction() { return !!this.undo_action && now() - this.undo_action[2] < UNDO_SECS; }
+  rememberUndo(label, fn) { this.undo_action = [label, fn, now()]; }
 
   activateListItem(k) {
     const scr = this.screen, items = this.listItemsFor(scr), it = items[k];
-    if (this.select_held) { this._select_used = true; return this.enqueue(it); }
+    if (this.select_held && scr !== 'addto') { this._select_used = true; return this.enqueue(it); }
     if (scr === 'addto') {
       const t = this.state.track;
       if (t) { this.act(() => this.b.addToPlaylist(it, t), 0); this.showToast('Added to ' + it.name); }
-      this.go('nowplaying');
+      if (this.history.length) this.back(); else this.goTab('nowplaying');
     } else if (scr === 'playlists' || scr === 'albums') this.playContext(it);
     else if (scr === 'artist') {
       if (it.kind === 'artist_songs') { const a = this.artist; this.openTracks(a.name, () => this.b.artistTracks({ artist: a.name })); }
@@ -990,16 +1005,6 @@ class App {
       this._last_queue = 0;
     });
   }
-  playSelection() {
-    const scr = this.screen;
-    if (LIST_SCREENS.includes(scr)) { const items = this.listItemsFor(scr); if (this.selOf(scr) < items.length) this.activateListItem(this.selOf(scr)); }
-    else if (scr === 'search' && this.search_results.length) this.activate(this.search_results[Math.min(this.search_offset, this.search_results.length - 1)]);
-  }
-  queueSelection() {
-    const scr = this.screen;
-    if (LIST_SCREENS.includes(scr) && scr !== 'queue' && scr !== 'addto') { const items = this.listItemsFor(scr); if (this.selOf(scr) < items.length) this.enqueue(items[this.selOf(scr)]); }
-    else if (scr === 'search' && this.search_results.length) this.enqueue(this.search_results[Math.min(this.search_offset, this.search_results.length - 1)]);
-  }
   onScene(i) {
     if (this.shift) {
       const st = this.state;
@@ -1022,7 +1027,6 @@ class App {
   }
   onPad(r, c) {
     if (this.message) { this.message = null; return; }
-    if (this.select_held) this._select_used = true;
     if (this.pad_mode === 'cover') { this.pad_mode = 'library'; return; }
     if (r < 6 && this.screen === 'search') {
       const k = KEY_LABELS[r * 8 + c];
@@ -1044,15 +1048,8 @@ class App {
       }
     }
     if (r < 6) {
-      const items = this.padItems(), k = (this.pad_row + r) * 8 + c;
-      if (k < items.length && this.screen === 'addto') {
-        // on "Add to playlist" a playlist pad adds the song instead of starting the playlist
-        const it = items[k], t = this.state.track;
-        if (it.kind !== 'playlist' || !it.mine) this.showToast('Pick one of your own playlists');
-        else if (t) { this.act(() => this.b.addToPlaylist(it, t), 0); this.showToast('Added to ' + it.name); if (this.history.length) this.back(); else this.goTab('nowplaying'); }
-        return;
-      }
-      if (k < items.length) this.select_held ? this.enqueue(items[k]) : this.playContext(items[k]);
+      // grids: each pad is the item drawn at the same place on the screen
+      if (GRIDS.includes(this.screen)) { const k = this.gridIndex(r, c); if (k < this.padItems().length) this.activateListItem(k); }
       return;
     }
     if (r === 6) { const t = this.state.track; if (t) this.seekTo(t.duration_ms * c / 8); return; }
@@ -1096,21 +1093,12 @@ class App {
     }
     if (scr === 'search') {
       const n = this._ticks('scroll', delta, 4);
-      if (n) this.search_offset = clamp(this.search_offset + n, 0, Math.max(0, this.search_results.length - 4));
+      if (n) this.search_offset = clamp(this.search_offset + n, 0, Math.max(0, this.search_results.length - (this.searchWide() ? 8 : 4)));
       return;
     }
-    if (TRACKLISTS.includes(scr) && name !== 'tempo') { const n = this._ticks('scroll', delta, 4); if (n) this.scroll(n); return; }
-    if (LIST_SCREENS.includes(scr)) {
-      const n = this._ticks('scroll', delta, name === 'tempo' ? 3 : 4);
-      if (n) name === 'tempo' ? this.moveSel(n) : this.scroll(n);
-    }
+    if (TRACKLISTS.includes(scr) || GRIDS.includes(scr)) { const n = this._ticks('scroll', delta, 4); if (n) this.scroll(n); }
   }
-  onTouch(name) {
-    if (LIST_SCREENS.includes(this.screen) && !TRACKLISTS.includes(this.screen) && /^e\d$/.test(name)) {
-      const [items, off] = this.listView(), k = off + +name[1];
-      if (k < items.length) this.sel[this.screen] = k;
-    }
-  }
+  onTouch() { /* touching an encoder no longer selects: pads are the one way to choose */ }
   scroll(n) {
     const scr = this.screen, items = this.listItemsFor(scr);
     if (TRACKLISTS.includes(scr)) {
@@ -1120,9 +1108,11 @@ class App {
       this.sel[scr] = clamp(this.selOf(scr), off, off + QUEUE_SIZE - 1);
       return;
     }
-    this.offsets[scr] = clamp(this.off(scr) + n, 0, Math.max(0, items.length - 8));
-    const off = this.off(scr);
-    this.sel[scr] = clamp(this.selOf(scr), off, off + 7);
+    if (GRIDS.includes(scr)) { // n rows of 8
+      const rows = Math.ceil(items.length / 8);
+      this.offsets[scr] = clamp(this.off(scr) / 8 + n, 0, Math.max(0, rows - GRID_ROWS)) * 8;
+    } else if (scr === 'nowplaying') this.scrollPanel(n * PANEL_SIZE);
+    else if (scr === 'search') this.search_offset = clamp(this.search_offset + n, 0, Math.max(0, this.search_results.length - (this.searchWide() ? 8 : 4)));
   }
   moveSel(n) {
     const scr = this.screen;
@@ -1170,7 +1160,8 @@ class App {
     this.state = Object.assign({}, this.state, { volume: v });
     this.act(() => this.b.setVolume(v), 1.5, 'volume');
   }
-  toggleMute() {
+  toggleMute() { this.rememberUndo(this.muted ? 'mute' : 'unmute', () => this._toggleMute()); this._toggleMute(); }
+  _toggleMute() {
     if (this.muted) this.setVolume(this.unmute_volume || 50);
     else {
       this.unmute_volume = this.state.volume || 50;
@@ -1179,17 +1170,23 @@ class App {
       this.muted = true;
     }
   }
-  toggleShuffle() { const on = !this.state.shuffle; this.state = Object.assign({}, this.state, { shuffle: on }); this.act(() => this.b.setShuffle(on)); }
+  toggleShuffle() { this.rememberUndo('shuffle ' + (this.state.shuffle ? 'on' : 'off'), () => this._toggleShuffle()); this._toggleShuffle(); }
+  _toggleShuffle() { const on = !this.state.shuffle; this.state = Object.assign({}, this.state, { shuffle: on }); this.act(() => this.b.setShuffle(on)); }
   cycleRepeat() {
     const cur = this.state.repeat;
     const nx = REPEAT_CYCLE.includes(cur) ? REPEAT_CYCLE[(REPEAT_CYCLE.indexOf(cur) + 1) % 3] : 'context';
+    this.rememberUndo('repeat ' + ({ off: 'off', context: 'all', track: 'one' }[cur] || cur), () => this._setRepeat(cur));
+    this._setRepeat(nx);
+  }
+  _setRepeat(nx) {
     this.state = Object.assign({}, this.state, { repeat: nx });
     this.act(() => this.b.setRepeat(nx));
   }
-  toggleLike() {
+  toggleLike(undoing = false) {
     const t = this.state.track;
     if (!t) return;
     const on = !this.state.liked;
+    if (!undoing) this.rememberUndo((on ? 'unlike ' : 'like ') + t.name, () => this.toggleLike(true));
     this.state = Object.assign({}, this.state, { liked: on });
     this.act(() => this.b.setLiked(t.uri, on));
     this.liked = on ? [t].concat(this.liked.filter((x) => x.uri !== t.uri)) : this.liked.filter((x) => x.uri !== t.uri);
@@ -1226,12 +1223,11 @@ class App {
     col('mute', this.muted ? C_AMBER : C_DIM);
     white('accent', st.shuffle); white('repeat', st.repeat !== 'off');
     white('layout', this.pad_mode === 'cover');
-    white('note', this.pad_mode === 'library' && this.pad_set === 'playlists');
-    white('session', this.pad_mode === 'library' && this.pad_set === 'albums');
+    white('note', scr === 'playlists'); white('session', scr === 'albums');
     white('clip', scr === 'nowplaying'); white('browse', scr === 'playlists'); white('mix', scr === 'queue');
     white('device', scr === 'devices'); white('setup', scr === 'setup'); white('user', false);
     white('addtrack', scr === 'addto');
-    white('duplicate', false, ['playlists', 'albums', 'liked', 'list', 'search'].includes(scr));
+    white('duplicate', false, false);
     white('delete', false, scr === 'search');
     for (const n of ['aleft', 'aright', 'shift', 'select']) white(n, (n === 'shift' && this.shift) || (n === 'select' && this.select_held));
     const lst = LIST_SCREENS.includes(scr) || scr === 'search' || scr === 'nowplaying';
@@ -1241,13 +1237,13 @@ class App {
       if (songPadCols(scr) && lib) {
         const [tracks, start] = this.songView(), size = TRACKLISTS.includes(scr) ? QUEUE_SIZE : PANEL_SIZE;
         up = start > 0; down = start + size < tracks.length;
-      } else if (lib && scr !== 'search') {
+      } else if (lib && GRIDS.includes(scr)) {
         const rows = Math.ceil(this.padItems().length / 8);
-        up = this.pad_row > 0; down = this.pad_row < rows - 6;
+        up = this.off(scr) > 0; down = this.off(scr) / 8 < rows - GRID_ROWS;
       }
     white('octup', false, up); white('octdown', false, down);
     white('pagel', false, up); white('pager', false, down);
-    white('undo', this.history.length > 0 || (scr === 'nowplaying' && this.np_stack.length > 0));
+    white('undo', this.history.length > 0 || (scr === 'nowplaying' && this.np_stack.length > 0) || this.canUndoAction());
     for (const n of ['tap', 'metro', 'solo', 'stop', 'convert', 'double', 'quantize', 'new', 'fixed', 'automate', 'adddev', 'master', 'scale']) white(n, false, false);
     this.TABS.forEach(([k], i) => {
       if (!k) col('low' + i, this.pageTitle() ? C_WHITE : (this.history.length ? C_DIM : C_OFF));
@@ -1270,14 +1266,15 @@ class App {
       const [tracks, , cur] = this.songView();
       for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) {
         const k = this.songAtPad(r, c);
-        P[r][c] = k == null || k >= tracks.length ? [0, 0, 0] : k === cur ? PAD_GREEN : [225, 225, 225];
+        P[r][c] = k == null || k >= tracks.length ? [0, 0, 0] : k === cur ? PAD_GREEN : SONG_WHITE;
       }
     } else {
       for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) {
         if (this.screen === 'search') { P[r][c] = keyColors(r, c, this.search_filter)[0]; continue; }
-        const items = this.padItems(), k = (this.pad_row + r) * 8 + c;
+        const items = this.padItems(), k = this.gridIndex(r, c);
         if (k >= items.length) continue;
-        P[r][c] = items[k].uri === st.context_uri ? [255, 255, 255] : this.itemColor(items[k]);
+        // playing = green everywhere
+        P[r][c] = items[k].uri === st.context_uri ? PAD_GREEN : items[k].kind === 'artist_songs' ? SONG_WHITE : this.itemColor(items[k]);
       }
     }
     const t = st.track, frac = t ? progressNow(st) / t.duration_ms : 0;
@@ -1293,8 +1290,11 @@ class App {
     if (r === 6) return 'Progress: jump to ' + Math.round(c * 12.5) + '%';
     if (this.screen === 'search') return 'Key: ' + KEY_LABELS[r * 8 + c];
     if (songPadCols(this.screen)) { const k = this.songAtPad(r, c), t = k == null ? null : this.songView()[0][k]; return t ? 'Play ' + t.name : ''; }
-    const it = this.padItems()[(this.pad_row + r) * 8 + c];
-    return it ? 'Play ' + it.name : '';
+    const it = this.padItems()[this.gridIndex(r, c)];
+    if (!it) return '';
+    if (this.screen === 'addto') return 'Add the song to ' + it.name;
+    if (this.screen === 'artist') return (it.kind === 'artist_songs' ? 'Songs of ' : 'Open ') + it.name;
+    return 'Play ' + it.name;
   }
 }
 
@@ -1311,6 +1311,28 @@ const LABEL_ICONS = { liked: 'heart_f', like: 'heart', 'shuffle on': 'shuffle', 
   songs: 'note', now: 'play', add: 'add', 'playing here': 'check', 'play here': 'speakers', clear: 'clear', 'all types': 'filter', artists: 'filter',
   albums: 'album', playlists: 'playlist', 'now playing': 'note', 'liked songs': 'heart_f', queue: 'queue', devices: 'speakers', search: 'search',
   back: 'back', setup: 'settings' };
+
+const SHIFT_HINTS = "SHIFT +   Play: restart song   ·   ◀ ▶: ±10 s   ·   scene button: pin what's playing   ·   artist album: play it   ·   Search: show the keyboard map";
+const HELP = {
+  nowplaying: ['Pads (right): songs of the panel. White = play it, green = playing', 'Encoder 1 seek · 2 skip · 5-7 scroll the panel · 8 volume',
+    'Above the screen: like, shuffle, repeat, add to playlist, album, artist, mute', 'Go to album shows it in the panel; Back / Undo returns'],
+  queue: ['Pads: one column per song column. White = play from here, green = playing', 'Encoders, ▲ ▼, Octave and Page scroll', 'Select + pad: nothing (already queued)'],
+  liked: ['Pads: one column per song column. Tap = play Liked Songs from that song', 'Encoders, ▲ ▼, Octave and Page scroll', 'Hold Select + pad: add the song to the queue'],
+  list: ['Pads: one column per song column. Tap = play from that song', 'Encoders, ▲ ▼, Octave and Page scroll', 'Hold Select + pad: add the song to the queue', 'Undo or the 8th button: back'],
+  playlists: ['Each pad is the playlist drawn at the same place on the screen. Tap = play', 'Green = playing. Octave / ▲ ▼ = one row, Page = 6 rows',
+    'Hold Select + pad: add the playlist to the queue', 'Session: albums · Layout: cover on the pads'],
+  albums: ['Each pad is the album drawn at the same place on the screen. Tap = play', 'Green = playing. Octave / ▲ ▼ = one row, Page = 6 rows',
+    'Hold Select + pad: add the album to the queue', 'Note: playlists · Layout: cover on the pads'],
+  artist: ['Pads: Songs (white), then albums and singles, newest first', 'Tap = open its songs · Shift + pad = play it', 'Undo or the 8th button: back'],
+  addto: ['Tap a pad to add the playing song to that playlist (only yours are shown)', 'Undo: cancel'],
+  search: ['Pads: keyboard (map on the left). Blue shades alternate by column', 'After 2 letters the results take the screen: the 8 buttons above play them',
+    'Hold Shift to see the keyboard map again · Encoders scroll the results', 'Upper 5-8 with nothing typed: your recent searches'],
+  devices: ['Button above a device: play there', 'Encoders: nothing here'],
+  setup: ['Encoders 1 and 2: pad and screen brightness', 'User: hand the Push back to Live / User mode'],
+};
+const HELP_ALL = ['Bottom row: previous, play, next, shuffle, repeat, like, vol −, vol +   ·   row 7: song progress',
+  'Undo: undo the last like / shuffle / repeat / mute (10 s), else go back',
+  'Scene buttons: pins (Shift = pin)   ·   Add Track: add to playlist   ·   Master/strip: volume'];
 
 class Screen {
   constructor(canvas, app) {
@@ -1383,10 +1405,16 @@ class Screen {
     d.textBaseline = 'top';
     d.fillStyle = '#000'; d.fillRect(0, 0, W, H);
     if (app.message) { const [t, b, c] = app.message; this.ctext(W / 2, 46, t, this.font(24, 'bold'), c); this.ctext(W / 2, 86, b, this.font(14), [168, 168, 168]); return; }
-    this.labelRow(0, app.topLabels());
+    if (app.shift && !app.help) this.shiftRow(); else this.labelRow(0, app.topLabels());
     const scr = app.screen;
-    ({ nowplaying: this.now, playlists: this.tiles, albums: this.tiles, addto: this.tiles, artist: this.tiles, liked: this.queue, queue: this.queue,
+    if (app.help) this.helpScr();
+    else ({ nowplaying: this.now, playlists: this.grid, albums: this.grid, addto: this.grid, artist: this.grid, liked: this.queue, queue: this.queue,
       list: this.queue, devices: this.devicesScr, search: this.search, setup: this.setup })[scr].call(this);
+    if (app.banner) {
+      const [kind, text] = app.banner, y0 = BODY_Y1 - 26;
+      this.rrect(8, y0, W - 8, BODY_Y1 - 2, 5, kind === 'device' ? AMBER : RED);
+      this.ctext(W / 2, y0 + 4, text, this.font(13, 'semibold'), [0, 0, 0], W - 30);
+    }
     const tabs = app.TABS.map(([k, n]) => (n ? [n, k === scr ? 'on' : 'dim'] : ['', null]));
     const title = app.pageTitle();
     tabs[7] = title ? [title, 'on', 'back'] : (app.history.length ? ['Back', 'dim'] : ['', null]);
@@ -1396,6 +1424,41 @@ class Screen {
       this.rrect(x0, 58, x0 + tw + 28, 98, 6, [30, 30, 32], [90, 90, 95]);
       this.text(x0 + 14, 66, app.toast[0], f, WHITE);
     }
+  }
+
+  /** While Shift is held, the top row explains what Shift does. */
+  shiftRow() {
+    this.d.fillStyle = rgb([40, 40, 44]); this.d.fillRect(0, 0, W, LABEL_H);
+    this.ctext(W / 2, 0, SHIFT_HINTS, this.font(11, 'semibold'), WHITE, W - 10);
+  }
+  /** Hold Setup: what every control does on this page. */
+  helpScr() {
+    const app = this.app, name = (app.TABS.find(([k]) => k === app.screen) || [])[1] || app.pageTitle() || app.screen;
+    this.text(10, BODY_Y0 + 1, 'HELP · ' + name.toUpperCase() + '   (release Setup to close)', this.font(11, 'semibold'), GREEN);
+    let y = BODY_Y0 + 18;
+    for (const ln of HELP[app.screen] || []) { this.text(10, y, '•  ' + ln, this.font(13), WHITE); y += 17; }
+    y = Math.max(y + 4, BODY_Y1 - 3 * 15 - 2);
+    for (const ln of HELP_ALL) { this.text(10, y, this.fit(ln, this.font(12), W - 20), this.font(12), SUB); y += 15; }
+  }
+  /** Playlists, Albums, Artist and Add to playlist: the 6x8 pad grid drawn on the screen, cell for cell. */
+  grid() {
+    const app = this.app, items = app.listItemsFor(app.screen), off = app.off(app.screen), playing = app.state.context_uri;
+    const cw = W / 8, ch = (BODY_Y1 - BODY_Y0) / 6, f = this.font(12, 'semibold'), size = Math.floor(ch) - 3;
+    for (let r = 0; r < 6; r++) for (let c = 0; c < 8; c++) {
+      const k = off + r * 8 + c;
+      if (k >= items.length) continue;
+      const it = items[k], x0 = c * cw + 3, y0 = BODY_Y0 + r * ch + 1, isP = it.uri === playing;
+      if (isP) this.rrect(x0 - 2, y0 - 1, x0 + cw - 4, y0 + size + 1, 3, [18, 60, 40]);
+      if (it.kind === 'artist_songs') this.rrect(x0, y0, x0 + size, y0 + size, 2, [110, 110, 110]);
+      else this.cover(it.image, x0, y0, size, 2);
+      this.text(x0 + size + 4, y0 + (size - 14) / 2, this.fit(it.name, f, cw - size - 12), f, isP ? GREEN : WHITE);
+    }
+    const rows = Math.ceil(items.length / 8);
+    if (rows > 6) {
+      const h = (BODY_Y1 - BODY_Y0) * 6 / rows, y = BODY_Y0 + (BODY_Y1 - BODY_Y0) * (off / 8) / rows;
+      this.d.fillStyle = rgb([120, 120, 120]); this.d.fillRect(W - 2, y, 2, h);
+    }
+    if (!items.length) this.ctext(W / 2, 68, app.emptyText(), this.font(15), GREY);
   }
 
   now() {
@@ -1410,12 +1473,20 @@ class Screen {
     const src = st.context_name ? ' · from ' + st.context_name : '';
     const fs = this.font(11, 'semibold');
     this.text(x, y0 + 2, this.fit(((st.is_playing ? 'Playing' : 'Paused') + src).toUpperCase(), fs, twm), fs, st.is_playing ? GREEN : GREY);
+    // status line under the progress bar: shuffle, repeat and device, always visible
+    const ys = BODY_Y1 - 15;
+    let sx = x;
+    for (const [icon, on] of [['shuffle', st.shuffle], [st.repeat === 'track' ? 'rep_one' : 'rep_all', st.repeat !== 'off']]) {
+      if (this.iconsReady) this.text(sx, ys, ICONS[icon], '13px "Material Icons Outlined"', on ? GREEN : [90, 90, 90]);
+      sx += 18;
+    }
+    if (st.device) this.text(sx + 4, ys - 1, this.fit('On ' + st.device, this.font(11), twm - (sx - x) - 4), this.font(11), SUB);
     const ft = this.font(25, 'bold'), title = this.wrap2(t.name, ft, twm);
     title.forEach((ln, j) => this.text(x, y0 + 15 + j * 26, ln, ft, WHITE));
     const y = y0 + 15 + title.length * 26 + 4, fa = this.font(16, 'semibold');
     this.text(x, y, this.fit(t.sub, fa, twm), fa, [225, 225, 225]);
-    if (y + 21 + 15 <= y0 + 108) this.text(x, y + 21, this.fit(t.album, this.font(13), twm), this.font(13), [160, 160, 160]);
-    const p = progressNow(st), dur = t.duration_ms || 1, f = this.font(12), yb = BODY_Y1 - 13;
+    if (y + 21 + 15 <= y0 + 94) this.text(x, y + 21, this.fit(t.album, this.font(13), twm), this.font(13), [160, 160, 160]);
+    const p = progressNow(st), dur = t.duration_ms || 1, f = this.font(12), yb = BODY_Y1 - 27;
     const fmt = (ms) => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
     const pt = fmt(p), dt = fmt(dur), dtw = this.tl(dt, f);
     this.text(x, yb - 5, pt, f, [189, 189, 189]);
@@ -1435,7 +1506,7 @@ class Screen {
     if (n > PANEL_SIZE) pos = `  ${start + 1}-${start + items.length} of ${n}`;
     const ttl = this.fit(pn.title.toUpperCase(), fh, vx - xr - 24 - this.tl(pos, fh));
     this.text(xr + 10, y0 + 2, ttl, fh, WHITE);
-    this.text(xr + 10 + this.tl(ttl, fh), y0 + 2, pos, fh, [110, 110, 110]);
+    this.text(xr + 10 + this.tl(ttl, fh), y0 + 2, pos, fh, MUTE_T);
     this.songColumns(xr, (W - xr) / 2, items, start, pn.cur);
     if (!items.length) {
       const msg = pn.loading ? 'Loading\u2026' : 'Nothing queued';
@@ -1445,17 +1516,17 @@ class Screen {
 
   /** Numbered song rows in columns of 5, like Spotify's track list. The playing one is green. */
   songColumns(x, cw, items, start, cur, sel = null) {
-    const y0 = BODY_Y0, fn = this.font(12), ftt = this.font(13, 'semibold'), far = this.font(11);
+    const y0 = BODY_Y0, fn = this.font(12), ftt = this.font(13, 'semibold'), far = this.font(12);
     items.forEach((q, i) => {
       const col = Math.floor(i / PANEL_ROWS), row = i % PANEL_ROWS;
       const x0 = x + col * cw + 6, y = y0 + 19 + row * 21, k = start + i, playing = k === cur;
       if (playing || k === sel) this.rrect(x0 - 2, y - 1, x0 + cw - 10, y + 19, 3, [34, 34, 36], k === sel ? [110, 110, 115] : null);
       if (playing) this.text(x0 + 7, y + 3, '\u25B6', this.font(10), GREEN);
-      else { const num = String(k + 1); this.text(x0 + 18 - this.tl(num, fn), y + 2, num, fn, [150, 150, 150]); }
+      else { const num = String(k + 1); this.text(x0 + 18 - this.tl(num, fn), y + 2, num, fn, SUB); }
       const tx = x0 + 26, room = x0 + cw - 16 - tx, name = this.fit(q.name, ftt, room);
       this.text(tx, y + 1, name, ftt, playing ? GREEN : WHITE);
       const left = room - this.tl(name, ftt) - 8;
-      if (left > 30 && q.sub) this.text(tx + room - left, y + 3, this.fit(q.sub, far, left), far, [150, 150, 150]);
+      if (left > 30 && q.sub) this.text(tx + room - left, y + 2, this.fit(q.sub, far, left), far, SUB);
     });
     for (let c = 1; c < Math.ceil(items.length / PANEL_ROWS); c++) this.line(x + c * cw, y0 + 20, x + c * cw, BODY_Y1 - 4, [26, 26, 26]);
   }
@@ -1470,7 +1541,7 @@ class Screen {
     const pos = n > QUEUE_SIZE ? `  ${off + 1}-${off + shown.length} of ${n}` : (n ? `  ${n} songs` : '');
     this.text(10, y0 + 2, head, fh, WHITE);
     let x = 10 + this.tl(head, fh);
-    this.text(x, y0 + 2, pos, fh, [110, 110, 110]);
+    this.text(x, y0 + 2, pos, fh, MUTE_T);
     x += this.tl(pos, fh);
     this.text(x, y0 + 2, this.fit(src, fh, W - x - 10), fh, GREY);
     this.songColumns(0, W / QUEUE_COLS, shown, off, cur, sel);
@@ -1526,6 +1597,7 @@ class Screen {
   }
 
   search() {
+    if (this.app.searchWide() && !this.app.shift) return this.searchWide();
     const app = this.app, gx = 6, gy = BODY_Y0 + 2, gw = 466, gh = BODY_Y1 - BODY_Y0 - 4, gap = 2;
     const cw = (gw - 7 * gap) / 8, ch = (gh - 5 * gap) / 6;
     KEY_LABELS.forEach((k, i) => {
@@ -1543,7 +1615,15 @@ class Screen {
     if (Math.floor(now() * 2) % 2 === 0) { this.d.fillStyle = rgb(GREEN); this.d.fillRect(cx, BODY_Y0 + 8, 2, 21); }
     this.text(846, BODY_Y0 + 11, app.FILTERS[app.search_filter][1].toUpperCase(), this.font(11, 'semibold'), GREY);
     const res = app.search_results, mid = 720;
-    if (!q) { this.ctext(mid, 72, 'Type with the pads. The map on the', this.font(14), [140, 140, 140]); this.ctext(mid, 92, 'left shows what each pad types.', this.font(14), [140, 140, 140]); return; }
+    if (!q) {
+      const rec = app.cfg.recent || [];
+      if (rec.length) {
+        this.text(496, BODY_Y0 + 44, 'RECENT SEARCHES · buttons 5-8 above', this.font(11, 'semibold'), GREY);
+        rec.slice(0, 4).forEach((rq, i) => this.text(496 + (i % 2) * 230, BODY_Y0 + 64 + Math.floor(i / 2) * 24, this.fit(rq, this.font(15, 'semibold'), 220), this.font(15, 'semibold'), WHITE));
+        return;
+      }
+      this.ctext(mid, 72, 'Type with the pads. The map on the', this.font(14), GREY); this.ctext(mid, 92, 'left shows what each pad types.', this.font(14), GREY); return;
+    }
     if (app.search_busy && !res.length) { this.ctext(mid, 80, 'Searching…', this.font(14), GREY); return; }
     if (!res.length) { this.ctext(mid, 80, app._search_due ? 'Searching…' : 'No results', this.font(14), GREY); return; }
     const off = app.search_offset, col = 480 / 4, size = 54;
@@ -1553,7 +1633,24 @@ class Screen {
       const it = res[k], cx = Math.floor(480 + i * col + col / 2), y = BODY_Y0 + 40;
       this.cover(it.image, cx - size / 2, y, size, 3, it.kind === 'artist');
       this.ctext(cx, y + size + 1, it.name, this.font(12, 'semibold'), WHITE, col - 8);
-      this.ctext(cx, y + size + 17, it.sub || '', this.font(10), GREY, col - 8);
+      this.ctext(cx, y + size + 17, it.sub || '', this.font(12), SUB, col - 8);
+    }
+  }
+  /** Results across the whole screen, one per button above. The pads still type. */
+  searchWide() {
+    const app = this.app, q = app.query, f = this.font(13, 'bold'), head = q + '  ';
+    this.text(10, BODY_Y0, head, f, WHITE);
+    const hx = 10 + this.tl(head, f);
+    if (Math.floor(now() * 2) % 2 === 0) { this.d.fillStyle = rgb(GREEN); this.d.fillRect(hx - 8, BODY_Y0 + 2, 2, 14); }
+    this.text(hx + 6, BODY_Y0 + 2, app.FILTERS[app.search_filter][1].toUpperCase() + '  ·  hold Shift for the keyboard map', this.font(11, 'semibold'), GREY);
+    const res = app.search_results, off = app.search_offset, cw = W / 8, size = 66;
+    for (let i = 0; i < 8; i++) {
+      const k = off + i;
+      if (k >= res.length) break;
+      const it = res[k], cx = Math.floor(i * cw + cw / 2), y = BODY_Y0 + 20;
+      this.cover(it.image, cx - size / 2, y, size, 3, it.kind === 'artist');
+      this.ctext(cx, y + size + 2, it.name, this.font(12, 'semibold'), WHITE, cw - 8);
+      this.ctext(cx, y + size + 18, it.sub || '', this.font(12), SUB, cw - 8);
     }
   }
 
@@ -1569,7 +1666,7 @@ class Screen {
     this.text(x0, BODY_Y0 + 12, 'SPOTIFY ACCOUNT', this.font(11, 'semibold'), GREY);
     this.text(x0, BODY_Y0 + 30, this.fit(app.account, this.font(20, 'bold'), 420), this.font(20, 'bold'), WHITE);
     this.text(x0, BODY_Y0 + 68, 'Turn encoders 1 and 2 to change brightness.', this.font(13), [168, 168, 168]);
-    this.text(x0, BODY_Y0 + 88, 'Press User to hand the Push back (Spotify mode pauses until Spotify restarts).', this.font(13), [168, 168, 168]);
+    this.text(x0, BODY_Y0 + 88, 'User hands the Push back. Ctrl+Alt+P on the PC brings Spotify mode back.', this.font(13), [168, 168, 168]);
   }
 }
 

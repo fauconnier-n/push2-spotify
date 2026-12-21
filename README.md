@@ -43,34 +43,39 @@ Log: `data\push2spotify.log`. Settings and scene pins: `data\config.json`.
 
 ## Controls (summary)
 
-- **Pads**: on Playlists, Albums, Artist and Add to playlist, the top 6 rows = 48 playlists (Note) or saved
-  albums (Session), lit in each cover's colour, the playing one white. Octave up/down scrolls a row, Page ‹ › a page.
-  On "Add to playlist" a pad adds the song to that playlist. Row 7 = progress (tap to jump). Bottom row = previous,
-  play, next, shuffle, repeat, like, volume −, volume +. Layout = cover as 8×8 pixels. Hold Select + pad = add to queue.
+- **Colours** mean the same everywhere: green = playing, white = available, red = liked, amber = muted.
+- **Grid pages** (Playlists, Albums, Artist, Add to playlist): the screen shows the same 6×8 grid as the pads, cell for
+  cell (small cover + name), so the pad under a name plays it. Pads are lit in each cover's colour, the playing one
+  green. Octave, ▲ ▼ and the encoders scroll a row, Page 6 rows. On Artist, a pad opens that album's songs
+  (Shift + pad plays it). On Add to playlist, a pad adds the song. Hold Select + pad = add to the queue.
+  Note / Session open Playlists / Albums. Layout = cover as 8×8 pixels.
 - **Song pages** (Now Playing, Queue, Liked, album and artist songs): songs are a numbered list in columns of 5, like
   Spotify's track list, and the pads mirror the columns: one pad column per song column, 5 songs high
-  (white = tap to play, green = playing). Now Playing's right panel is the playing album or playlist from track 1
+  (soft white = tap to play, green = playing). Now Playing's right panel is the playing album or playlist from track 1
   (2 columns); the other song pages use the whole screen (4 columns). Encoders, ▲ ▼, Octave and Page scroll.
   Go to album shows the album in that panel without leaving Now Playing; Back/Undo returns to what it showed before.
-  Note / Session on these pages open Playlists / Albums.
-- **Below the screen**: Now Playing, Queue, Playlists, Albums, Liked, Search, Devices.
-- **Above the screen**: the action written above it (Now Playing: like, shuffle, repeat, add to playlist,
-  go to album, go to artist, mute; Playlists/Albums/Artist: play or open that item; Devices: play here).
-- **Search** (6th button below the screen): top 6 pad rows become a keyboard, mapped on the left of the screen. Upper 1 = type filter,
-  upper 2 = clear, Delete = erase, upper 5–8 = play the result (an artist opens their songs).
-- **Transport**: Play (Shift = restart), ◀ ▶ previous/next (Shift = ±10 s), Record = like, Accent = shuffle,
-  Repeat, Mute. Master encoder and touch strip = volume. Swing encoder = fine seek. Now Playing: encoder 1 seeks,
-  encoder 2 skips, encoders 5–7 scroll the panel, encoder 8 = volume. Lists: encoders scroll, touching one highlights the item above it,
-  Up/Down move the highlight, Select plays it, Duplicate queues it.
-- **Undo** = back from a page you opened (artist, album songs, Add to playlist, an album in the Now Playing
-  panel). The 8th button under the screen does the same and shows the page name. Tabs are top level: switching
-  tabs leaves nothing to go back to, so Undo is only fully lit when Back does something.
-- **Artist page** (Go to artist on Now Playing, or an artist in Search): a Songs tile, then albums, then
-  singles/EPs, newest first. The button above an album opens its songs (Shift + button plays the whole album);
-  playing a song from an album page plays the album from that song.
+- **Bottom pad rows**: row 7 = progress (tap to jump); row 8 = previous, play, next, shuffle, repeat, like, vol −, vol +.
+- **Below the screen**: Now Playing, Queue, Playlists, Albums, Liked, Search, Devices, and Back on opened pages.
+- **Above the screen**: only where pads can't do the job. Now Playing: like, shuffle, repeat, add to playlist,
+  go to album, go to artist, mute. Search: the results. Devices: play here.
+- **Now Playing** also shows shuffle, repeat and the device under the progress bar.
+- **Search** (6th button below the screen): top 6 pad rows become a keyboard, mapped on the left of the screen.
+  Upper 1 = type filter, upper 2 = clear, Delete = erase. After 2 letters the results take the whole screen and the
+  8 buttons above play them (an artist opens their page); hold Shift to see the keyboard map again. With nothing
+  typed, upper 5–8 rerun your recent searches.
+- **Shift**: while held, the top row lists what Shift does (Play = restart, ◀ ▶ = ±10 s, scene = pin, …).
+- **Transport**: Play, ◀ ▶ previous/next, Record = like, Accent = shuffle, Repeat, Mute. Master encoder and touch
+  strip = volume. Swing encoder = fine seek. Now Playing: encoder 1 seeks, encoder 2 skips, encoders 5–7 scroll the
+  panel, encoder 8 = volume.
+- **Undo**: for 10 s after a like, shuffle, repeat or mute, Undo reverts it. Otherwise it goes back from a page you
+  opened (artist, album songs, Add to playlist, an album in the Now Playing panel), like the 8th button. Tabs are top
+  level, so Undo is only fully lit when it does something.
+- **Errors that need you** (no Spotify device, no internet) stay as a banner until fixed.
+- **Setup**: press = pad and screen brightness, account. **Hold Setup** = help: what every control does on this page.
 - **Scene buttons**: 8 pins. Shift + scene pins what is playing; press plays it.
-- **Add Track**: add the playing song to one of your playlists. **Setup**: pad and screen brightness.
-- **User**: hand the Push back now (Spotify mode stays off until Spotify is restarted).
+- **Add Track**: add the playing song to one of your playlists.
+- **User**: hand the Push back now. Bring Spotify mode back with **Ctrl+Alt+P** anywhere in Windows,
+  `python -m push2spotify resume`, or by restarting Spotify.
 
 ## Notes and limits
 

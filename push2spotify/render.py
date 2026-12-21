@@ -15,8 +15,10 @@ GREEN = (43, 217, 138)
 RED = (255, 90, 95)
 AMBER = (255, 181, 71)
 WHITE = (255, 255, 255)
-GREY = (154, 154, 154)
-DIM = (140, 140, 140)
+GREY = (176, 176, 176)
+DIM = (150, 150, 150)
+SUB = (172, 172, 172)   # secondary text (artists, counts): 12 px and light enough to read from arm's length
+MUTE_T = (135, 135, 135)
 LINE = (38, 38, 38)
 
 
@@ -169,11 +171,19 @@ def render(app):
     if app.message:
         _message(img, d, *app.message)
         return img
-    label_row(d, 0, app.top_labels())
-    body = {"nowplaying": _now, "playlists": _tiles, "albums": _tiles, "addto": _tiles, "artist": _tiles,
+    if app.shift and not app.help:
+        shift_row(d)
+    else:
+        label_row(d, 0, app.top_labels())
+    body = {"nowplaying": _now, "playlists": _grid, "albums": _grid, "addto": _grid, "artist": _grid,
             "liked": _tracklist, "queue": _tracklist, "list": _tracklist, "devices": _devices, "search": _search,
             "setup": _setup}[scr]
-    body(img, d, app)
+    if app.help:
+        _help(img, d, app)
+    else:
+        body(img, d, app)
+    if app.banner:
+        _banner(d, app.banner)
     tabs = [(n, "on" if k == scr else "dim") if n else ("", None) for k, n in app.TABS]
     title = app.page_title()
     tabs[7] = (title, "on", "back") if title else (("Back", "dim") if app.history else ("", None))
@@ -185,6 +195,71 @@ def render(app):
         d.rounded_rectangle([x0, 58, x0 + tw + 28, 98], radius=6, fill=(30, 30, 32), outline=(90, 90, 95))
         d.text((x0 + 14, 66), app.toast[0], font=f, fill=WHITE)
     return img
+
+
+SHIFT_HINTS = "SHIFT +   Play: restart song   ·   ◀ ▶: ±10 s   ·   scene button: pin what's playing   ·   " \
+              "artist album: play it   ·   Search: show the keyboard map"
+
+
+def shift_row(d):
+    """While Shift is held, the top row explains what Shift does (4)."""
+    d.rectangle([0, 0, W, LABEL_H - 1], fill=(40, 40, 44))
+    ctext(d, W / 2, 0, SHIFT_HINTS, font(11, "semibold"), WHITE, width=W - 10)
+
+
+def _banner(d, banner):
+    """An error that stays until it is fixed (10)."""
+    kind, text = banner
+    y0 = BODY_Y1 - 26
+    d.rounded_rectangle([8, y0, W - 8, BODY_Y1 - 2], radius=5, fill=AMBER if kind == "device" else RED)
+    ctext(d, W / 2, y0 + 4, text, font(13, "semibold"), (0, 0, 0), width=W - 30)
+
+
+HELP = {
+    "nowplaying": ["Pads (right): songs of the panel. White = play it, green = playing",
+                   "Encoder 1 seek · 2 skip · 5-7 scroll the panel · 8 volume",
+                   "Above the screen: like, shuffle, repeat, add to playlist, album, artist, mute",
+                   "Go to album shows it in the panel; Back / Undo returns"],
+    "queue": ["Pads: one column per song column. White = play from here, green = playing",
+              "Encoders, ▲ ▼, Octave and Page scroll", "Select + pad: nothing (already queued)"],
+    "liked": ["Pads: one column per song column. Tap = play Liked Songs from that song",
+              "Encoders, ▲ ▼, Octave and Page scroll", "Hold Select + pad: add the song to the queue"],
+    "list": ["Pads: one column per song column. Tap = play from that song",
+             "Encoders, ▲ ▼, Octave and Page scroll", "Hold Select + pad: add the song to the queue",
+             "Undo or the 8th button: back"],
+    "playlists": ["Each pad is the playlist drawn at the same place on the screen. Tap = play",
+                  "Green = playing. Octave / ▲ ▼ = one row, Page = 6 rows",
+                  "Hold Select + pad: add the playlist to the queue", "Session: albums · Layout: cover on the pads"],
+    "albums": ["Each pad is the album drawn at the same place on the screen. Tap = play",
+               "Green = playing. Octave / ▲ ▼ = one row, Page = 6 rows",
+               "Hold Select + pad: add the album to the queue", "Note: playlists · Layout: cover on the pads"],
+    "artist": ["Pads: Songs (white), then albums and singles, newest first",
+               "Tap = open its songs · Shift + pad = play it", "Undo or the 8th button: back"],
+    "addto": ["Tap a pad to add the playing song to that playlist (only yours are shown)", "Undo: cancel"],
+    "search": ["Pads: keyboard (map on the left). Blue shades alternate by column",
+               "After 2 letters the results take the screen: the 8 buttons above play them",
+               "Hold Shift to see the keyboard map again · Encoders scroll the results",
+               "Upper 5-8 with nothing typed: your recent searches"],
+    "devices": ["Button above a device: play there", "Encoders: nothing here"],
+    "setup": ["Encoders 1 and 2: pad and screen brightness", "User: hand the Push back to Live / User mode"],
+}
+HELP_ALL = ["Bottom row: previous, play, next, shuffle, repeat, like, vol −, vol +   ·   row 7: song progress",
+            "Undo: undo the last like / shuffle / repeat / mute (10 s), else go back",
+            "Scene buttons: pins (Shift = pin)   ·   Add Track: add to playlist   ·   Master/strip: volume"]
+
+
+def _help(img, d, app):
+    """Hold Setup: what every control does on this page (11)."""
+    d.text((10, BODY_Y0 + 1), "HELP · " + dict(app.TABS).get(app.screen, app.page_title() or app.screen).upper()
+           + "   (release Setup to close)", font=font(11, "semibold"), fill=GREEN)
+    y = BODY_Y0 + 18
+    for ln in HELP.get(app.screen, []):
+        d.text((10, y), "•  " + ln, font=font(13), fill=WHITE)
+        y += 17
+    y = max(y + 4, BODY_Y1 - 3 * 15 - 2)
+    for ln in HELP_ALL:
+        d.text((10, y), fit(d, ln, font(12), W - 20), font=font(12), fill=SUB)
+        y += 15
 
 
 def _message(img, d, title, body, color):
@@ -209,6 +284,18 @@ def _now(img, d, app):
     status = ("Playing" if st["is_playing"] else "Paused") + src
     fs = font(11, "semibold")
     d.text((x, y0 + 2), fit(d, status.upper(), fs, tw_max), font=fs, fill=GREEN if st["is_playing"] else GREY)
+    # status line under the progress bar: device, shuffle and repeat, always visible (8)
+    fi = icon_font(11)
+    ys = BODY_Y1 - 15
+    sx = x
+    if fi:
+        for icon, on in (("shuffle", st.get("shuffle")),
+                         ("rep_one" if st.get("repeat") == "track" else "rep_all", st.get("repeat") != "off")):
+            d.text((sx, ys + 1), chr(ICONS[icon]), font=fi, fill=GREEN if on else (90, 90, 90))
+            sx += 18
+    dev = st.get("device")
+    if dev:
+        d.text((sx + 4, ys - 1), fit(d, "On " + dev, font(11), tw_max - (sx - x) - 4), font=font(11), fill=SUB)
     ft = font(25, "bold")
     title = wrap2(d, t["name"], ft, tw_max)
     for j, ln in enumerate(title):
@@ -216,12 +303,12 @@ def _now(img, d, app):
     y = y0 + 15 + len(title) * 26 + 4
     fa = font(16, "semibold")
     d.text((x, y), fit(d, t["sub"], fa, tw_max), font=fa, fill=(225, 225, 225))
-    if y + 21 + 15 <= y0 + 108:
+    if y + 21 + 15 <= y0 + 94:
         d.text((x, y + 21), fit(d, t["album"], font(13), tw_max), font=font(13), fill=(160, 160, 160))
     p = progress_now(st)
     dur = t.get("duration_ms") or 1
     f = font(12)
-    yb = BODY_Y1 - 13
+    yb = BODY_Y1 - 27
     ptxt, dtxt = fmt_ms(p), fmt_ms(dur)
     d.text((x, yb - 5), ptxt, font=f, fill=(189, 189, 189))
     dtw = d.textlength(dtxt, font=f)
@@ -248,7 +335,7 @@ def _now(img, d, app):
         pos = f"  {start + 1}-{start + len(items)} of {n}"
     title = fit(d, pn["title"].upper(), fh, vx - xr - 24 - d.textlength(pos, font=fh))
     d.text((xr + 10, y0 + 2), title, font=fh, fill=WHITE)
-    d.text((xr + 10 + d.textlength(title, font=fh), y0 + 2), pos, font=fh, fill=(110, 110, 110))
+    d.text((xr + 10 + d.textlength(title, font=fh), y0 + 2), pos, font=fh, fill=MUTE_T)
     cw = (W - xr) / 2
     song_columns(d, xr, cw, items, start, pn["cur"])
     if not items:
@@ -259,7 +346,7 @@ def _now(img, d, app):
 def song_columns(d, x, cw, items, start, cur, sel=None, rows=5):
     """Numbered song rows in columns of 5, like Spotify's track list. The playing one is green."""
     y0 = BODY_Y0
-    fn, ftt, far = font(12), font(13, "semibold"), font(11)
+    fn, ftt, far = font(12), font(13, "semibold"), font(12)
     fi = icon_font(10)
     for i, q in enumerate(items):
         col, row = divmod(i, rows)
@@ -274,14 +361,14 @@ def song_columns(d, x, cw, items, start, cur, sel=None, rows=5):
             d.text((x0 + 8, y + 5), chr(ICONS["play"]), font=fi, fill=GREEN)
         else:
             num = str(k + 1)
-            d.text((x0 + 18 - d.textlength(num, font=fn), y + 2), num, font=fn, fill=(150, 150, 150))
+            d.text((x0 + 18 - d.textlength(num, font=fn), y + 2), num, font=fn, fill=SUB)
         tx = x0 + 26
         room = x0 + cw - 16 - tx
         name = fit(d, q["name"], ftt, room)
         d.text((tx, y + 1), name, font=ftt, fill=GREEN if playing else WHITE)
         left = room - d.textlength(name, font=ftt) - 8
         if left > 30 and q.get("sub"):
-            d.text((tx + room - left, y + 3), fit(d, q["sub"], far, left), font=far, fill=(150, 150, 150))
+            d.text((tx + room - left, y + 2), fit(d, q["sub"], far, left), font=far, fill=SUB)
     for c in range(1, (len(items) + rows - 1) // rows):
         d.line([(x + c * cw, y0 + 20), (x + c * cw, BODY_Y1 - 4)], fill=(26, 26, 26))
 
@@ -306,10 +393,43 @@ def _tracklist(img, d, app):
     head = fit(d, head, fh, 400)
     d.text((10, y0 + 2), head, font=fh, fill=WHITE)
     x = 10 + d.textlength(head, font=fh)
-    d.text((x, y0 + 2), pos, font=fh, fill=(110, 110, 110))
+    d.text((x, y0 + 2), pos, font=fh, fill=MUTE_T)
     x += d.textlength(pos, font=fh)
     d.text((x, y0 + 2), fit(d, src, fh, W - x - 10), font=fh, fill=GREY)
     song_columns(d, 0, W / 4, shown, off, cur, sel)
+    if not items:
+        ctext(d, W / 2, 68, app.empty_text(), font(15), GREY)
+
+
+def _grid(img, d, app):
+    """Playlists, Albums, Artist and Add to playlist: the 6x8 pad grid drawn on the screen, cell for cell (2)."""
+    items = app.list_items_for(app.screen)
+    off = app.offsets[app.screen]
+    playing = app.state.get("context_uri")
+    cw, ch = W / 8, (BODY_Y1 - BODY_Y0) / 6
+    f = font(12, "semibold")
+    for r in range(6):
+        for c in range(8):
+            k = off + r * 8 + c
+            if k >= len(items):
+                continue
+            it = items[k]
+            x0, y0 = c * cw + 3, BODY_Y0 + r * ch + 1
+            size = int(ch) - 3
+            is_playing = it.get("uri") == playing
+            if is_playing:
+                d.rounded_rectangle([x0 - 2, y0 - 1, x0 + cw - 4, y0 + size + 1], radius=3, fill=(18, 60, 40))
+            if it.get("kind") == "artist_songs":
+                d.rounded_rectangle([x0, y0, x0 + size, y0 + size], radius=2, fill=(110, 110, 110))
+            else:
+                paste_cover(img, app, it.get("image"), int(x0), int(y0), size, radius=2)
+            d.text((x0 + size + 4, y0 + (size - 14) / 2), fit(d, it["name"], f, cw - size - 12), font=f,
+                   fill=GREEN if is_playing else WHITE)
+    rows = (len(items) + 7) // 8
+    if rows > 6:  # scroll position at the right edge
+        h = (BODY_Y1 - BODY_Y0) * 6 / rows
+        y = BODY_Y0 + (BODY_Y1 - BODY_Y0) * (off // 8) / rows
+        d.rectangle([W - 2, y, W - 1, y + h], fill=(120, 120, 120))
     if not items:
         ctext(d, W / 2, 68, app.empty_text(), font(15), GREY)
 
@@ -409,6 +529,8 @@ def key_colors(r, c, filt, led=False):
 
 
 def _search(img, d, app):
+    if app.search_wide() and not app.shift:
+        return _search_wide(img, d, app)
     # left: map of the 48 keyboard pads, same colours as the pads
     gx, gy, gw, gh = 6, BODY_Y0 + 2, 466, BODY_Y1 - BODY_Y0 - 4
     gap = 2
@@ -437,8 +559,14 @@ def _search(img, d, app):
     res = app.search_results
     mid = 720
     if not q:
-        ctext(d, mid, 72, "Type with the pads. The map on the", font(14), (140, 140, 140))
-        ctext(d, mid, 92, "left shows what each pad types.", font(14), (140, 140, 140))
+        if app.cfg.get("recent"):
+            d.text((496, BODY_Y0 + 44), "RECENT SEARCHES · buttons 5-8 above", font=font(11, "semibold"), fill=GREY)
+            for i, rq in enumerate(app.cfg["recent"][:4]):
+                d.text((496 + (i % 2) * 230, BODY_Y0 + 64 + (i // 2) * 24), fit(d, rq, font(15, "semibold"), 220),
+                       font=font(15, "semibold"), fill=WHITE)
+            return
+        ctext(d, mid, 72, "Type with the pads. The map on the", font(14), GREY)
+        ctext(d, mid, 92, "left shows what each pad types.", font(14), GREY)
         return
     if app.search_busy and not res:
         ctext(d, mid, 80, "Searching…", font(14), GREY)
@@ -461,7 +589,37 @@ def _search(img, d, app):
         else:
             paste_cover(img, app, it.get("image"), cx - size // 2, y, size)
         ctext(d, cx, y + size + 1, it["name"], font(12, "semibold"), WHITE, width=col - 8)
-        ctext(d, cx, y + size + 17, it.get("sub", ""), font(10), GREY, width=col - 8)
+        ctext(d, cx, y + size + 17, it.get("sub", ""), font(12), SUB, width=col - 8)
+
+
+def _search_wide(img, d, app):
+    """Results across the whole screen, one per button above (9). The pads still type."""
+    q = app.query
+    f = font(13, "bold")
+    head = q + "  "
+    d.text((10, BODY_Y0), head, font=f, fill=WHITE)
+    hx = 10 + d.textlength(head, font=f)
+    if int(time.time() * 2) % 2 == 0:
+        d.rectangle([hx - 8, BODY_Y0 + 2, hx - 7, BODY_Y0 + 15], fill=GREEN)
+    tail = app.FILTERS[app.search_filter][1].upper() + "  ·  hold Shift for the keyboard map"
+    d.text((hx + 6, BODY_Y0 + 2), tail, font=font(11, "semibold"), fill=GREY)
+    res = app.search_results
+    off = app.search_offset
+    cw = W / 8
+    size = 66
+    for i in range(8):
+        k = off + i
+        if k >= len(res):
+            break
+        it = res[k]
+        cx = int(i * cw + cw / 2)
+        y = BODY_Y0 + 20
+        if it["kind"] == "artist":
+            paste_round(img, app, it.get("image"), cx - size // 2, y, size)
+        else:
+            paste_cover(img, app, it.get("image"), cx - size // 2, y, size)
+        ctext(d, cx, y + size + 2, it["name"], font(12, "semibold"), WHITE, width=cw - 8)
+        ctext(d, cx, y + size + 18, it.get("sub", ""), font(12), SUB, width=cw - 8)
 
 
 def _setup(img, d, app):
@@ -477,5 +635,5 @@ def _setup(img, d, app):
     d.text((x0, BODY_Y0 + 12), "SPOTIFY ACCOUNT", font=font(11, "semibold"), fill=GREY)
     d.text((x0, BODY_Y0 + 30), fit(d, app.account, font(20, "bold"), 420), font=font(20, "bold"), fill=WHITE)
     d.text((x0, BODY_Y0 + 68), "Turn encoders 1 and 2 to change brightness.", font=font(13), fill=(168, 168, 168))
-    d.text((x0, BODY_Y0 + 88), "Press User to hand the Push back (Spotify mode pauses until Spotify restarts).",
+    d.text((x0, BODY_Y0 + 88), "User hands the Push back. Ctrl+Alt+P on the PC brings Spotify mode back.",
            font=font(13), fill=(168, 168, 168))
