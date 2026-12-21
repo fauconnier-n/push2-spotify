@@ -13,6 +13,7 @@ import time
 
 import libusb_package
 import mido
+import rtmidi
 import numpy as np
 import usb.backend.libusb1
 import usb.core
@@ -135,7 +136,13 @@ class Push2Device:
         in_name = next(n for n in mido.get_input_names() if n.startswith("Ableton Push 2"))
         out_name = next(n for n in mido.get_output_names() if n.startswith("Ableton Push 2"))
         self.out = mido.open_output(out_name)
-        self.inp = mido.open_input(in_name, callback=self._on_midi)
+        # MIDI in is read with python-rtmidi directly and polled from our own thread. mido's input always
+        # installs a Python callback, and closing a Windows MIDI port while that callback waits for the GIL
+        # can deadlock (seen as a hang in close_port), which would keep the Push from Live.
+        self.inp = rtmidi.MidiIn()
+        self.inp.ignore_types(sysex=False, timing=True, active_sense=True)
+        self.inp.open_port(next(i for i, n in enumerate(self.inp.get_ports()) if n.startswith("Ableton Push 2")))
+        self._midi_thread = threading.Thread(target=self._midi_loop, name="push2-midi-in", daemon=True)
         self._open_usb()
         self._stop.clear()
         self._led_cache.clear()
@@ -145,6 +152,7 @@ class Push2Device:
         self.sysex([0x17, 0x05])  # touch strip: host drives LEDs via mod wheel values, bar from bottom
         self._disp_thread = threading.Thread(target=self._display_loop, name="push2-display", daemon=True)
         self._disp_thread.start()
+        self._midi_thread.start()
 
     def _open_usb(self):
         self.dev = usb.core.find(idVendor=VID, idProduct=PID, backend=_backend())
@@ -164,9 +172,10 @@ class Push2Device:
     def close(self, blank=True):
         """Release everything so Live can take the Push."""
         self._stop.set()
-        if self._disp_thread:
-            self._disp_thread.join(timeout=1.0)
-        self._disp_thread = None
+        for th in (self._disp_thread, getattr(self, "_midi_thread", None)):
+            if th:
+                th.join(timeout=1.0)
+        self._disp_thread = self._midi_thread = None
         try:
             if blank and self.out:
                 self.all_off()
@@ -174,12 +183,22 @@ class Push2Device:
                 self.restore_default_palette()
         except Exception:  # noqa: BLE001
             log.exception("blanking failed")
-        for p in (self.inp, self.out):
-            try:
-                if p:
-                    p.close()
-            except Exception:  # noqa: BLE001
-                pass
+        def close_ports(inp, out):
+            for p in (inp, out):
+                try:
+                    if p is inp and p:
+                        p.close_port()
+                        p.delete()
+                    elif p:
+                        p.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        # never let a stuck driver freeze the helper: close in the background, wait a little
+        th = threading.Thread(target=close_ports, args=(self.inp, self.out), name="push2-close", daemon=True)
+        th.start()
+        th.join(timeout=3.0)
+        if th.is_alive():
+            log.warning("closing the Push MIDI ports is taking long")
         self.inp = self.out = None
         if self.dev is not None:
             try:
@@ -191,6 +210,23 @@ class Push2Device:
         self.display_ok = False
 
     # ---------- MIDI in ----------
+    def _midi_loop(self):
+        inp = self.inp
+        while not self._stop.is_set():
+            try:
+                m = inp.get_message()
+            except Exception:  # noqa: BLE001
+                self._fails += 1
+                time.sleep(0.2)
+                continue
+            if m is None:
+                time.sleep(0.002)
+                continue
+            try:
+                self._on_midi(mido.Message.from_bytes(m[0]))
+            except (ValueError, IndexError):
+                pass
+
     def _on_midi(self, msg):
         t = msg.type
         if t == "control_change":

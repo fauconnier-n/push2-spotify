@@ -171,7 +171,7 @@ def render(app):
         return img
     label_row(d, 0, app.top_labels())
     body = {"nowplaying": _now, "playlists": _tiles, "albums": _tiles, "addto": _tiles, "artist": _tiles,
-            "liked": _songs, "queue": _queue, "list": _songs, "devices": _devices, "search": _search,
+            "liked": _tracklist, "queue": _tracklist, "list": _tracklist, "devices": _devices, "search": _search,
             "setup": _setup}[scr]
     body(img, d, app)
     tabs = [(n, "on" if k == scr else "dim") if n else ("", None) for k, n in app.TABS]
@@ -197,7 +197,7 @@ def _now(img, d, app):
     t = st["track"]
     if not t:
         ctext(d, W / 2, 50, "Nothing playing", font(24, "bold"), WHITE)
-        ctext(d, W / 2, 88, "Tap a playlist pad, or press Play", font(14), GREY)
+        ctext(d, W / 2, 88, "Pick something in Playlists, Albums or Search, or press Play", font(14), GREY)
         return
     y0 = BODY_Y0
     # left: 144 px column with a centred 124 px cover
@@ -286,22 +286,30 @@ def song_columns(d, x, cw, items, start, cur, sel=None, rows=5):
         d.line([(x + c * cw, y0 + 20), (x + c * cw, BODY_Y1 - 4)], fill=(26, 26, 26))
 
 
-def _queue(img, d, app):
-    """Queue: the Now Playing track list across the whole width, 4 columns of 5."""
+def _tracklist(img, d, app):
+    """Queue, Liked and album/artist song pages: the Now Playing track list across the whole width,
+    4 columns of 5. The pads below mirror the columns."""
     items, off, sel = app.list_view()
     y0 = BODY_Y0
     fh = font(11, "semibold")
     n = len(items)
     shown = items[off:off + 20]
     st = app.state
-    src = f"  ·  PLAYING FROM {st['context_name'].upper()}" if st.get("context_name") else ""
+    _, _, cur = app.song_view()
+    if app.screen == "queue":
+        head = "QUEUE"
+        src = f"  ·  PLAYING FROM {st['context_name'].upper()}" if st.get("context_name") else ""
+    else:
+        head = "LIKED SONGS" if app.screen == "liked" else (app.list_title or "SONGS").upper()
+        src = ""
     pos = f"  {off + 1}-{off + len(shown)} of {n}" if n > 20 else (f"  {n} songs" if n else "")
-    d.text((10, y0 + 2), "QUEUE", font=fh, fill=WHITE)
-    x = 10 + d.textlength("QUEUE", font=fh)
+    head = fit(d, head, fh, 400)
+    d.text((10, y0 + 2), head, font=fh, fill=WHITE)
+    x = 10 + d.textlength(head, font=fh)
     d.text((x, y0 + 2), pos, font=fh, fill=(110, 110, 110))
     x += d.textlength(pos, font=fh)
     d.text((x, y0 + 2), fit(d, src, fh, W - x - 10), font=fh, fill=GREY)
-    song_columns(d, 0, W / 4, shown, off, 0 if st.get("track") else -1, sel)
+    song_columns(d, 0, W / 4, shown, off, cur, sel)
     if not items:
         ctext(d, W / 2, 68, app.empty_text(), font(15), GREY)
 

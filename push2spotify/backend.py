@@ -521,8 +521,13 @@ class SpotifyBackend:
         return out
 
     def list_liked(self):
-        page = self._call(self.c.saved_tracks, 50, 0) or {}
-        out = [_track(it.get("track")) for it in page.get("items", [])]
+        out, offset = [], 0
+        while offset < 200:
+            page = self._call(self.c.saved_tracks, 50, offset) or {}
+            out += [_track(it.get("track")) for it in page.get("items", [])]
+            if not page.get("next"):
+                break
+            offset += 50
         for t in out:
             if t:
                 self._liked_cache[t["uri"]] = True

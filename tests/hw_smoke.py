@@ -6,6 +6,7 @@ import sys
 import time
 
 faulthandler.dump_traceback_later(60, exit=True)
+sys.stdout.reconfigure(line_buffering=True)
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -37,12 +38,12 @@ def press(name):
 
 try:
     run_for(2)
-    script = [("low1", 1.5), ("low2", 1.5), ("low3", 1.5), ("low4", 1.5), ("low5", 1.5), ("low6", 0.5)]
+    script = [("low1", 1.5), ("low2", 1.5), ("low3", 1.5), ("low4", 1.5), ("low6", 1.5), ("low5", 0.5)]  # ends on Search (6th button)
     for name, secs in script:
         press(name)
         run_for(secs)
         print("screen:", app.screen)
-    for r, c in [(0, 7), (0, 0), (2, 0), (5, 3)]:  # H A S, then "All" filter
+    for r, c in [(0, 7), (0, 0), (2, 2), (5, 3)]:  # H A S, then "All" filter
         dev.events.put(("pad", r, c, 100))
     run_for(1.5)
     print("query:", app.query, "results:", len(app.search_results))

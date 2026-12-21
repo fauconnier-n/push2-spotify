@@ -24,12 +24,16 @@ PANEL_ROWS, PANEL_SIZE = 5, 10  # Now Playing side panel: 2 columns of 5 songs, 
 
 QUEUE_COLS = 4  # Queue page: the same list style across the whole width, 4 columns of 5
 QUEUE_SIZE = QUEUE_COLS * PANEL_ROWS
+# pages that show songs as a numbered track list across the whole screen (4 columns of 5)
+TRACKLISTS = ("queue", "liked", "list")
 
 
 def song_pad_cols(screen):
     """Pad columns that mirror the song columns on screen, one pad column per song column
     (each under the left edge of its column on the screen), rows 0-4 = the 5 songs of that column."""
-    return {"nowplaying": (4, 6), "queue": (0, 2, 4, 6)}.get(screen)
+    if screen in TRACKLISTS:
+        return (0, 2, 4, 6)
+    return {"nowplaying": (4, 6)}.get(screen)
 
 
 def panel_last(n):
@@ -283,8 +287,14 @@ class App:
 
     def song_view(self):
         """(songs, first shown, playing index) for the screen whose pads are song pads."""
-        if self.screen == "queue":
+        scr = self.screen
+        if scr == "queue":
             return self.list_items_for("queue"), self.offsets["queue"], 0 if self.state.get("track") else -1
+        if scr in TRACKLISTS:
+            items = self.list_items_for(scr)
+            t = self.state.get("track")
+            cur = next((i for i, x in enumerate(items) if t and x["uri"] == t["uri"]), -1)
+            return items, self.offsets[scr], cur
         pn = self.panel()
         return pn["tracks"], pn["start"], pn["cur"]
 
@@ -383,7 +393,7 @@ class App:
                 out += [(("Playing here", "on") if dv["active"] else ("Play here", None)) if dv else ("", None),
                         ("", None)]
             return out
-        if scr in ("setup", "queue"):
+        if scr == "setup" or scr in TRACKLISTS:
             return [("", None)] * 8
         items, off, _ = self.list_view()
         verb = "Add" if scr == "addto" else "Play"
@@ -469,6 +479,11 @@ class App:
         if scr == "queue":
             self.offsets["queue"] = self.sel["queue"] = 0
 
+    def go_tab(self, scr):
+        """A tab: top level, so there is nothing to go back to afterwards."""
+        self.go(scr, remember=False)
+        self.history = []
+
     def _load_liked(self):
         self.liked = self.b.list_liked()
 
@@ -517,12 +532,18 @@ class App:
             self.pad_mode = "library" if self.pad_mode == "cover" else "cover"
         elif name == "note":
             self.pad_set, self.pad_mode, self.pad_row = "playlists", "library", 0
-            if self.screen == "nowplaying":
-                self.go("playlists")
+            if self.screen in ("nowplaying", "search") + TRACKLISTS:
+                self.go_tab("playlists")
         elif name == "session":
             self.pad_set, self.pad_mode, self.pad_row = "albums", "library", 0
-            if self.screen == "nowplaying":
-                self.go("albums")
+            if self.screen in ("nowplaying", "search") + TRACKLISTS:
+                self.go_tab("albums")
+        elif name in ("octup", "octdown", "pagel", "pager") and song_pad_cols(self.screen):
+            cols = {"octup": -1, "octdown": 1, "pagel": -4, "pager": 4}[name]
+            if self.screen in TRACKLISTS:
+                self.scroll(cols)
+            else:
+                self.scroll_panel(max(-2, min(2, cols)) * PANEL_ROWS)
         elif name in ("octup", "octdown", "pagel", "pager"):
             step = {"octup": -1, "octdown": 1, "pagel": -6, "pager": 6}[name]
             rows = (len(self.pad_items()) + 7) // 8
@@ -536,9 +557,12 @@ class App:
             if st["track"]:
                 self.go("addto")
         elif name in ("clip", "browse", "mix", "device"):
-            self.go({"clip": "nowplaying", "browse": "playlists", "mix": "queue", "device": "devices"}[name])
+            self.go_tab({"clip": "nowplaying", "browse": "playlists", "mix": "queue", "device": "devices"}[name])
         elif name == "setup":
-            self.go("nowplaying" if self.screen == "setup" else "setup")
+            if self.screen == "setup":
+                self.back() if self.history else self.go_tab("nowplaying")
+            else:
+                self.go("setup")
         elif name == "user":
             self.request_release = True
         elif name in ("undo", "low7") and self.screen == "nowplaying" and self.np_stack:
@@ -548,10 +572,10 @@ class App:
         elif name.startswith("low"):
             k = self.TABS[int(name[3:])][0]
             if k:
-                self.go(k)
+                self.go_tab(k)
         elif name.startswith("up"):
             self.on_upper(int(name[2:]))
-        elif name.startswith("sc"):
+        elif name[:2] == "sc" and name[2:].isdigit():  # not "scale"
             self.on_scene(int(name[2:]))
 
     def on_upper(self, i):
@@ -593,7 +617,7 @@ class App:
                 self.act(lambda: self.b.transfer(dv["id"]))
                 self.show_toast(f"Playing on {dv['name']}")
             return
-        if scr in LIST_SCREENS and scr != "queue":
+        if scr in LIST_SCREENS and scr not in TRACKLISTS:
             items, off, _ = self.list_view()
             k = off + i
             if k < len(items):
@@ -778,9 +802,9 @@ class App:
             if r < 6:
                 k = self.song_at_pad(r, c)
                 if k is not None:
-                    if self.screen == "queue":
-                        if k < len(self.list_items_for("queue")):
-                            self.sel["queue"] = k
+                    if self.screen in TRACKLISTS:
+                        if k < len(self.list_items_for(self.screen)):
+                            self.sel[self.screen] = k
                             self.activate_list_item(k)
                     else:
                         self.play_from_panel(k)
@@ -788,6 +812,15 @@ class App:
         if r < 6:
             items = self.pad_items()
             k = (self.pad_row + r) * 8 + c
+            if k < len(items) and self.screen == "addto":
+                it, t = items[k], self.state["track"]
+                if it.get("kind") != "playlist" or not it.get("mine"):
+                    self.show_toast("Pick one of your own playlists")
+                elif t:
+                    self.act(lambda: self.b.add_to_playlist(it, t), hold=0)
+                    self.show_toast(f"Added to {it['name']}")
+                    self.back() if self.history else self.go_tab("nowplaying")
+                return
             if k < len(items):
                 if self.select_held:
                     self.enqueue(items[k])
@@ -855,13 +888,18 @@ class App:
                 last = max(0, len(self.search_results) - 4)
                 self.search_offset = max(0, min(last, self.search_offset + n))
             return
+        if scr in TRACKLISTS and name != "tempo":
+            n = self._ticks("scroll", delta, 4)
+            if n:
+                self.scroll(n)
+            return
         if scr in LIST_SCREENS:
             n = self._ticks("scroll", delta, 3 if name == "tempo" else 4)
             if n:
                 self.move_sel(n) if name == "tempo" else self.scroll(n)
 
     def on_touch(self, name):
-        if self.screen in LIST_SCREENS and self.screen != "queue" and name.startswith("e"):
+        if self.screen in LIST_SCREENS and self.screen not in TRACKLISTS and name.startswith("e"):
             items, off, _ = self.list_view()
             k = off + int(name[1])
             if k < len(items):
@@ -869,7 +907,7 @@ class App:
 
     def scroll(self, n):
         scr = self.screen
-        if scr == "queue":
+        if scr in TRACKLISTS:
             items = self.list_items_for(scr)
             last = max(0, -(-(len(items) - QUEUE_SIZE) // PANEL_ROWS) * PANEL_ROWS)
             self.offsets[scr] = max(0, min(last, self.offsets[scr] + n * PANEL_ROWS))
@@ -895,7 +933,7 @@ class App:
             return
         s = max(0, min(len(items) - 1, self.sel[scr] + n))
         self.sel[scr] = s
-        if scr == "queue":
+        if scr in TRACKLISTS:
             off = self.offsets[scr]
             if s < off:
                 self.offsets[scr] = (s // PANEL_ROWS) * PANEL_ROWS
@@ -1035,15 +1073,23 @@ class App:
         white("delete", False, scr == "search")
         for n in ("aleft", "aright", "shift", "select"):
             white(n, n == "shift" and self.shift or n == "select" and self.select_held)
-        lst = scr in LIST_SCREENS or scr == "search"
+        lst = scr in LIST_SCREENS or scr == "search" or scr == "nowplaying"
         white("aup", False, lst)
         white("adown", False, lst)
-        rows = (len(self.pad_items()) + 7) // 8
         lib = self.pad_mode == "library"
-        white("octup", False, lib and self.pad_row > 0)
-        white("octdown", False, lib and self.pad_row < rows - 6)
-        white("pagel", False, lib and self.pad_row > 0)
-        white("pager", False, lib and self.pad_row < rows - 6)
+        if song_pad_cols(scr) and lib:
+            tracks, start, _ = self.song_view()
+            size = QUEUE_SIZE if scr in TRACKLISTS else PANEL_SIZE
+            up, down = start > 0, start + size < len(tracks)
+        elif lib and scr != "search":
+            rows = (len(self.pad_items()) + 7) // 8
+            up, down = self.pad_row > 0, self.pad_row < rows - 6
+        else:
+            up = down = False
+        white("octup", False, up)
+        white("octdown", False, down)
+        white("pagel", False, up)
+        white("pager", False, down)
         white("undo", self.can_back())
         for n in ("tap", "metro", "solo", "stop", "convert", "double", "quantize", "new", "fixed",
                   "automate", "adddev", "master", "scale"):
